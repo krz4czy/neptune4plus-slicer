@@ -19,6 +19,12 @@ wysyłane na serwer. Strona jest statyczna i hostowana na **GitHub Pages**.
   retrakcja + Z-hop dla direct-drive, linia czyszcząca i skirt. Presety: Standard / Mocny / Szybki / Dokładny.
 - ✂️ **Własny slicer w JS** — warstwy, ścianki (3D offset), infill prostoliniowy 45°/−45°,
   warstwy dolne/górne solid, szacunek zużycia filamentu i czasu druku.
+- 🌳 **Automatyczne podpory drzewiaste** — aplikacja sama wykrywa zwisy (sufity,
+  daszki, podbródki figury itp.), stawia pnie w wolnym miejscu pod modelem
+  (albo na niższej części modelu), a od nich rozchodzą się ukośne gałęzie
+  zakończone plasterkami styku ułożonymi równolegle do powierzchni.
+  Gałęzie, które kolidowałyby z modelem, zamieniane są na pionowe słupki.
+  Można je wyłączyć albo zmienić kąt zwisu (45°/55°/70°).
 - 🔒 **Prywatnie** — wszystko lokalnie w przeglądarce; po zapisaniu strony na iPhonie
   działa też **offline** (JSZip osadzony w pliku).
 
@@ -100,11 +106,15 @@ Struktura:
 | Stół | 80°C | PETG: 70–90°C |
 | Prędkość druku | 50 mm/s | ścianka zewnętrzna wolniej (55%), 1. warstwa 25 mm/s |
 | Retrakcja / Z-hop | 0,8 mm / 0,3 mm | direct drive w Neptune 4 Plus |
+| Podpory drzewiaste | włączone | automatyczne; pnie + gałęzie + plasterki styku, interface cięty w połowie prędkości |
+| Kąt zwisu | od 55° od poziomu | 45° = więcej podpór (ostrożniej), 70° = tylko prawie poziome sufity |
 
 ## ⚠️ Ograniczenia (świadomie)
 
-- **Brak podpór** — modele z nawiesami ustawiaj tak, by dało się je wydrukować bez podpór,
-  a skomplikowane rzeczy nadal lepiej ciąć w OrcaSlicer/PrusaSlicer na komputerze.
+- **Podpory są uproszczone** wobec Orca/PrusaSlicera (pnie + gałęzie, bez zaawansowanej
+  optymalizacji) — przy bardzo skomplikowanych modelach z krytycznymi, cieniutkimi zwisami
+  porównaj wynik w profesjonalnym slicerze na komputerze. Podpory zdejmuj na zimno,
+  odłamując je powoli od modelu.
 - To slicer „lekki” (prostoliniowy infill, offset ścianek bez zaawansowanej optymalizacji ścieżek) —
   świetny do większości modeli pobieranych z Thingiverse/Printables, ale nie zastąpi w pełni
   profesjonalnego slicera stacjonarnego.

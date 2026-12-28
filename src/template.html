@@ -121,9 +121,20 @@
     </div>
 
     <div class="checks">
+      <label class="check"><input type="checkbox" id="supportChk" checked><span>🌳 Podpory drzewiaste (automatyczne)<small>Samoistnie pojawią się pod każdym zwisem, który tego potrzebuje (np. pod sufitem, daszkiem, brodą modelu). Możesz wyłączyć dla modeli bez nawisów.</small></span></label>
       <label class="check"><input type="checkbox" id="centerChk" checked><span>Wyśrodkuj na stole<small>Model (320×320 mm) zostanie ustawiony na środku stołu Neptune 4 Plus.</small></span></label>
       <label class="check"><input type="checkbox" id="skirtChk" checked><span>Pętla czyszcząca (skirt)<small>Jedna pętla wokół modelu przed drukiem — oczyszcza dyszę z resztek PETG.</small></span></label>
       <label class="check"><input type="checkbox" id="zhopChk" checked><span>Unoszenie dyszy przy dojazdach (Z-hop)<small>Zmniejsza ryzyko zadrapań i „włosków” PETG między elementami modelu.</small></span></label>
+    </div>
+
+    <div class="ctl" id="supportAngleWrap" style="margin-top:14px">
+      <label class="flabel" for="supportAngle">Wkładaj podpory pod zwisami stromymi od:</label>
+      <select id="supportAngle">
+        <option value="45">45° — ostrożnie (więcej podpór, bezpieczniej)</option>
+        <option value="55" selected>55° — standard dla PETG</option>
+        <option value="70">70° — rzadko (tylko prawie poziome sufity)</option>
+      </select>
+      <p class="small-note" style="text-align:left">Kąt liczony od poziomu: poziomy „sufit” (0°) zawsze wymaga podpór, a ściana (90°) nigdy. PETG zwykle daje radę bez podpór do ok. 50–55°.</p>
     </div>
 
     <div class="tips">
@@ -131,6 +142,7 @@
       Pierwsza warstwa drukuje się wolniej (25 mm/s), żeby się przykleiła.
       Jeśli model odkleja się od stołu — umyj szybę/stal ciepłą wodą z płynem do naczyń i odtłuść.
       Jeśli jest dużo „włosków” (stringing) — zmniejsz retrakcję? Nie: zwiększ temperaturę nie pomoże; obniż dyszę o 3–5°C i włącz Z-hop.
+      Podpory zdejmuj po całkowitym ostygnięciu — odłamuj je powoli, podważając od strony modelu; nie ciągnij za cienkie elementy modelu.
     </div>
   </section>
 
@@ -153,6 +165,7 @@
         <div class="stat"><div class="num" id="statTime">—</div><div class="lbl">szac. czas druku</div></div>
         <div class="stat"><div class="num" id="statSize">—</div><div class="lbl">rozmiar pliku .gcode</div></div>
       </div>
+      <p class="small-note hidden" id="statSupports" style="text-align:left;margin-top:2px"></p>
       <div class="warnbox hidden" id="resultWarn"></div>
       <div class="resultBtns">
         <a class="btn btn-ok" id="btnDownload" href="#" download="model.gcode">⬇️&nbsp; Pobierz plik .gcode</a>
@@ -188,7 +201,8 @@
   <details>
     <summary>⚙️ Czego ten slicer (jeszcze) nie robi</summary>
     <div class="body">
-      <p>To lekki slicer przeglądarkowy, napisany z myślą o szybkim cięciu prostych modeli na telefonie. <b>Nie obsługuje podpór</b> — modele z nawiesami ustawiaj tak, żeby „mosty” były krótkie, albo pocnij je najpierw w Orca/PrusaSlicerze na komputerze. Jeśli model jest duży i skomplikowany, cięcie na iPhonie może potrwać minutę lub dwie — to normalne.</p>
+      <p>To lekki slicer przeglądarkowy, napisany z myślą o szybkim cięciu prostych modeli na telefonie. <b>Podpory drzewiaste są automatyczne</b>: pnie rosną z płyty (albo z niższej części modelu) tam, gdzie jest wolne miejsce, a od nich rozchodzą się gałęzie do punktów styku pod zwisami. Po wydruku zdejmij podpory na zimno, odłamując je delikatnie od modelu (nie szarp za model!).</p>
+      <p>Podpory to nadal uproszczenie wobec Orca/PrusaSlicera — przy bardzo skomplikowanych modelach z cieniutkimi, krytycznymi zwisami porównaj cięcie w profesjonalnym slicerze na komputerze. Jeśli model jest duży i skomplikowany, cięcie na iPhonie może potrwać minutę lub dwie — to normalne (planowanie podpór też zajmuje chwilę).</p>
       <p>Pierwszy wydruk każdego nowego modelu zrób pod nadzorem i sprawdź pierwsze warstwy.</p>
     </div>
   </details>

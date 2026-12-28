@@ -75,5 +75,36 @@ function assert(cond, msg) { if (!cond) { console.error('FAIL:', msg); process.e
   const resBig = await S.sliceModel(big.triangles, { layerHeight: 0.28 });
   assert(resBig.stats.warnings.length > 0, 'ostrzezenie o modelu wiekszym niz stol');
 
+
+  // 6) Podpory drzewiaste: model "grzybek" (nozka + kapelusz z duzym zwisem)
+  const mushroom = new Float32Array(
+    box(15, 15, 0, 25, 25, 20).concat(box(0, 0, 20, 40, 40, 30)));
+  const plan = S.planTreeSupports(mushroom, { supportAngle: 55, bedX: 320, bedY: 320 });
+  assert(plan.touchPoints.length > 20, 'podpory: znaleziono punkty styku pod kapeluszem: ' + plan.touchPoints.length);
+  assert(plan.trunkCount > 0, 'podpory: zaplanowano pnie: ' + plan.trunkCount);
+  assert(plan.triangles.length > 0, 'podpory: wygenerowano siatke podpór (' + (plan.triangles.length / 9) + ' trojkatow)');
+
+  const resSup = await S.sliceModel(mushroom,
+    { layerHeight: 0.2, walls: 3, infillPercent: 15, supports: true, supportAngle: 55 });
+  assert(resSup.stats.supportTouchPoints > 0, 'podpory w statystykach cięcia');
+  assert(resSup.stats.supportFilamentGrams > 0.3, 'podpory zuzywaja filament: ' + resSup.stats.supportFilamentGrams.toFixed(1) + ' g');
+  assert(resSup.gcode.includes(';TYPE:Support'), 'G-code zawiera warstwy podpór (TYPE:Support)');
+  let supOut = 0;
+  for (const line of resSup.gcode.split('\n')) {
+    const mx = line.match(/X(-?[\d.]+)/), my = line.match(/Y(-?[\d.]+)/);
+    if (mx && (parseFloat(mx[1]) < 0 || parseFloat(mx[1]) > 320)) supOut++;
+    if (my && (parseFloat(my[1]) < 0 || parseFloat(my[1]) > 320)) supOut++;
+  }
+  assert(supOut === 0, 'podpory tez w granicach stolu 320x320');
+
+  const resNoSup = await S.sliceModel(mushroom,
+    { layerHeight: 0.2, supports: false });
+  assert(resNoSup.stats.supportTouchPoints === 0 && !resNoSup.gcode.includes(';TYPE:Support'),
+    'wylaczenie podpór dziala (brak TYPE:Support)');
+
+  const cubePlan = S.planTreeSupports(S.parseSTL(toAB(binarySTL(box(0, 0, 0, 20, 20, 20)))).triangles,
+    { supportAngle: 55, bedX: 320, bedY: 320 });
+  assert(cubePlan.touchPoints.length === 0, 'szescian bez zwisow -> zero podpór');
+
   console.log('\nWSZYSTKIE TESTY OK');
 })().catch(e => { console.error(e); process.exit(1); });

@@ -176,6 +176,7 @@
 
   function resetResult() {
     $('resultCard').classList.add('hidden');
+    $('statSupports').classList.add('hidden');
     $('progressWrap').classList.add('hidden');
     if (state.resultUrl) { URL.revokeObjectURL(state.resultUrl); state.resultUrl = null; }
     state.resultBlob = null;
@@ -389,6 +390,11 @@
     $(id).addEventListener('change', function () { $('preset').value = 'custom'; });
   });
   $('scale').addEventListener('input', updateModelInfo);
+  $('supportChk').addEventListener('change', function () {
+    $('supportAngle').disabled = !this.checked;
+    $('preset').value = 'custom';
+  });
+  $('supportAngle').addEventListener('change', function () { $('preset').value = 'custom'; });
   refreshSliderLabels();
 
   /* ---------- cięcie ---------- */
@@ -412,13 +418,17 @@
         bedTemp: parseInt($('bed').value, 10),
         printSpeed: parseInt($('speed').value, 10),
         scale: currentScale(),
+        supports: $('supportChk').checked,
+        supportAngle: parseInt($('supportAngle').value, 10),
         center: $('centerChk').checked,
         skirt: $('skirtChk').checked,
         zHop: $('zhopChk').checked ? 0.3 : 0
       }, function (done, total) {
         var pct = Math.round(done / total * 100);
         $('progressFill').style.width = Math.max(2, pct) + '%';
-        $('progressText').textContent = 'Warstwa ' + done + ' z ' + total + ' (' + pct + '%)…';
+        $('progressText').textContent = done === 0
+          ? 'Planuję podpory drzewiaste i przygotowuję warstwy…'
+          : 'Warstwa ' + done + ' z ' + total + ' (' + pct + '%)…';
       });
 
       $('progressFill').style.width = '100%';
@@ -437,6 +447,16 @@
       $('statFilament').textContent = result.stats.filamentGrams.toFixed(1) + ' g';
       $('statTime').textContent = NeptuneSlicer.formatTime(result.stats.printTimeSec);
       $('statSize').textContent = formatBytes(blob.size);
+
+      var supEl = $('statSupports');
+      if (result.stats.supportTouchPoints > 0) {
+        supEl.innerHTML = '🌳 <b>Podpory drzewiaste:</b> ' + result.stats.supportTouchPoints +
+          ' punktów styku, ' + result.stats.supportTrunks + ' pni • ok. ' +
+          result.stats.supportFilamentGrams.toFixed(1) + ' g filamentu na podpory (już wliczone w zużycie powyżej).';
+        supEl.classList.remove('hidden');
+      } else {
+        supEl.classList.add('hidden');
+      }
 
       var rw = $('resultWarn');
       if (result.stats.warnings && result.stats.warnings.length) {

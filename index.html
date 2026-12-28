@@ -226,9 +226,20 @@ pre{background:#0b101f;border:1px solid #263154;border-radius:12px;padding:12px;
     </div>
 
     <div class="checks">
+      <label class="check"><input type="checkbox" id="supportChk" checked><span>🌳 Podpory drzewiaste (automatyczne)<small>Samoistnie pojawią się pod każdym zwisem, który tego potrzebuje (np. pod sufitem, daszkiem, brodą modelu). Możesz wyłączyć dla modeli bez nawisów.</small></span></label>
       <label class="check"><input type="checkbox" id="centerChk" checked><span>Wyśrodkuj na stole<small>Model (320×320 mm) zostanie ustawiony na środku stołu Neptune 4 Plus.</small></span></label>
       <label class="check"><input type="checkbox" id="skirtChk" checked><span>Pętla czyszcząca (skirt)<small>Jedna pętla wokół modelu przed drukiem — oczyszcza dyszę z resztek PETG.</small></span></label>
       <label class="check"><input type="checkbox" id="zhopChk" checked><span>Unoszenie dyszy przy dojazdach (Z-hop)<small>Zmniejsza ryzyko zadrapań i „włosków” PETG między elementami modelu.</small></span></label>
+    </div>
+
+    <div class="ctl" id="supportAngleWrap" style="margin-top:14px">
+      <label class="flabel" for="supportAngle">Wkładaj podpory pod zwisami stromymi od:</label>
+      <select id="supportAngle">
+        <option value="45">45° — ostrożnie (więcej podpór, bezpieczniej)</option>
+        <option value="55" selected>55° — standard dla PETG</option>
+        <option value="70">70° — rzadko (tylko prawie poziome sufity)</option>
+      </select>
+      <p class="small-note" style="text-align:left">Kąt liczony od poziomu: poziomy „sufit” (0°) zawsze wymaga podpór, a ściana (90°) nigdy. PETG zwykle daje radę bez podpór do ok. 50–55°.</p>
     </div>
 
     <div class="tips">
@@ -236,6 +247,7 @@ pre{background:#0b101f;border:1px solid #263154;border-radius:12px;padding:12px;
       Pierwsza warstwa drukuje się wolniej (25 mm/s), żeby się przykleiła.
       Jeśli model odkleja się od stołu — umyj szybę/stal ciepłą wodą z płynem do naczyń i odtłuść.
       Jeśli jest dużo „włosków” (stringing) — zmniejsz retrakcję? Nie: zwiększ temperaturę nie pomoże; obniż dyszę o 3–5°C i włącz Z-hop.
+      Podpory zdejmuj po całkowitym ostygnięciu — odłamuj je powoli, podważając od strony modelu; nie ciągnij za cienkie elementy modelu.
     </div>
   </section>
 
@@ -258,6 +270,7 @@ pre{background:#0b101f;border:1px solid #263154;border-radius:12px;padding:12px;
         <div class="stat"><div class="num" id="statTime">—</div><div class="lbl">szac. czas druku</div></div>
         <div class="stat"><div class="num" id="statSize">—</div><div class="lbl">rozmiar pliku .gcode</div></div>
       </div>
+      <p class="small-note hidden" id="statSupports" style="text-align:left;margin-top:2px"></p>
       <div class="warnbox hidden" id="resultWarn"></div>
       <div class="resultBtns">
         <a class="btn btn-ok" id="btnDownload" href="#" download="model.gcode">⬇️&nbsp; Pobierz plik .gcode</a>
@@ -293,7 +306,8 @@ pre{background:#0b101f;border:1px solid #263154;border-radius:12px;padding:12px;
   <details>
     <summary>⚙️ Czego ten slicer (jeszcze) nie robi</summary>
     <div class="body">
-      <p>To lekki slicer przeglądarkowy, napisany z myślą o szybkim cięciu prostych modeli na telefonie. <b>Nie obsługuje podpór</b> — modele z nawiesami ustawiaj tak, żeby „mosty” były krótkie, albo pocnij je najpierw w Orca/PrusaSlicerze na komputerze. Jeśli model jest duży i skomplikowany, cięcie na iPhonie może potrwać minutę lub dwie — to normalne.</p>
+      <p>To lekki slicer przeglądarkowy, napisany z myślą o szybkim cięciu prostych modeli na telefonie. <b>Podpory drzewiaste są automatyczne</b>: pnie rosną z płyty (albo z niższej części modelu) tam, gdzie jest wolne miejsce, a od nich rozchodzą się gałęzie do punktów styku pod zwisami. Po wydruku zdejmij podpory na zimno, odłamując je delikatnie od modelu (nie szarp za model!).</p>
+      <p>Podpory to nadal uproszczenie wobec Orca/PrusaSlicera — przy bardzo skomplikowanych modelach z cieniutkimi, krytycznymi zwisami porównaj cięcie w profesjonalnym slicerze na komputerze. Jeśli model jest duży i skomplikowany, cięcie na iPhonie może potrwać minutę lub dwie — to normalne (planowanie podpór też zajmuje chwilę).</p>
       <p>Pierwszy wydruk każdego nowego modelu zrób pod nadzorem i sprawdź pierwsze warstwy.</p>
     </div>
   </details>
@@ -752,6 +766,315 @@ https://github.com/nodeca/pako/blob/main/LICENSE
   }
 
   /* ------------------------------------------------------------------ */
+  /* Podpory drzewiaste (tree supports)                                  */
+  /* 1) Probkujemy dolne powierzchnie (zwisy) na trojkatach.             */
+  /* 2) Grupujemy punkty w klastry -> jeden pien na klaster.             */
+  /* 3) Pien stawiamy w miejscu, ktore jest wolne w pionie (szukamy      */
+  /*    kandydatow promieniowo, jesli centroid jest zajety przez model). */
+  /* 4) Od pnia rozchodza sie ukosne galezie do punktow styku, zakonczone */
+  /*    plasterkami rownoleglymi do powierzchni (kontakt na calej         */
+  /*    powierzchni, latwe odlamanie). Gdzie galaz kolidowalaby z modelem,*/
+  /*    wracamy do pionowego slupka pod punktem.                          */
+  /* Wynik: osobna siatka trojkatow podpór, ktora slicer tnie razem       */
+  /* z modelem (w obrebie tych samych warstw).                            */
+  /* ------------------------------------------------------------------ */
+
+  function buildXYIndex(tris) {
+    var cell = 10;
+    var map = new Map();
+    var big = [];
+    var n = Math.floor(tris.length / 9);
+    for (var i = 0; i < n; i++) {
+      var b = i * 9;
+      var minX = Math.min(tris[b], tris[b + 3], tris[b + 6]);
+      var maxX = Math.max(tris[b], tris[b + 3], tris[b + 6]);
+      var minY = Math.min(tris[b + 1], tris[b + 4], tris[b + 7]);
+      var maxY = Math.max(tris[b + 1], tris[b + 4], tris[b + 7]);
+      var cx0 = Math.floor(minX / cell), cx1 = Math.floor(maxX / cell);
+      var cy0 = Math.floor(minY / cell), cy1 = Math.floor(maxY / cell);
+      if ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) > 225) { big.push(i); continue; }
+      for (var cx = cx0; cx <= cx1; cx++) {
+        for (var cy = cy0; cy <= cy1; cy++) {
+          var key = cx + ',' + cy;
+          if (!map.has(key)) map.set(key, []);
+          map.get(key).push(i);
+        }
+      }
+    }
+    return { map: map, big: big, cell: cell };
+  }
+
+  // Przeciecia pionowej prostej (x,y) z siatka -> posortowane Z
+  function raycastHits(tris, index, x, y) {
+    var cell = index.cell;
+    var key = Math.floor(x / cell) + ',' + Math.floor(y / cell);
+    var cand = [];
+    var arr = index.map.get(key);
+    if (arr) for (var i = 0; i < arr.length; i++) cand.push(arr[i]);
+    for (var j = 0; j < index.big.length; j++) cand.push(index.big[j]);
+    var hits = [];
+    for (var c = 0; c < cand.length; c++) {
+      var b = cand[c] * 9;
+      var x0 = tris[b], y0 = tris[b + 1], z0 = tris[b + 2];
+      var x1 = tris[b + 3], y1 = tris[b + 4], z1 = tris[b + 5];
+      var x2 = tris[b + 6], y2 = tris[b + 7], z2 = tris[b + 8];
+      var v0x = x1 - x0, v0y = y1 - y0;
+      var v1x = x2 - x0, v1y = y2 - y0;
+      var den = v0x * v1y - v1x * v0y;
+      if (Math.abs(den) < 1e-12) continue; // trojkat pionowy
+      var px = x - x0, py = y - y0;
+      var u = (px * v1y - v1x * py) / den;
+      var v = (v0x * py - px * v0y) / den;
+      if (u < -1e-7 || v < -1e-7 || u + v > 1 + 1e-7) continue;
+      hits.push(z0 + u * (z1 - z0) + v * (z2 - z0));
+    }
+    hits.sort(function (a, b2) { return a - b2; });
+    var dedup = [];
+    for (var k = 0; k < hits.length; k++) {
+      if (!dedup.length || Math.abs(hits[k] - dedup[dedup.length - 1]) > 0.02) dedup.push(hits[k]);
+    }
+    return dedup;
+  }
+
+  function solidIntervals(hits) {
+    var out = [];
+    for (var i = 0; i + 1 < hits.length; i += 2) out.push([hits[i], hits[i + 1]]);
+    return out;
+  }
+
+  function pointInSolid(tris, index, x, y, z, tol) {
+    tol = tol || 0;
+    var iv = solidIntervals(raycastHits(tris, index, x, y));
+    for (var i = 0; i < iv.length; i++) {
+      if (z >= iv[i][0] - tol && z <= iv[i][1] + tol) return true;
+    }
+    return false;
+  }
+
+  function highestTopBelow(tris, index, x, y, zLimit) {
+    var iv = solidIntervals(raycastHits(tris, index, x, y));
+    var best = null;
+    for (var i = 0; i < iv.length; i++) {
+      if (iv[i][1] <= zLimit + 0.01 && (best === null || iv[i][1] > best)) best = iv[i][1];
+    }
+    return best;
+  }
+
+  // Walec/stozek miedzy punktami (p1->p2), dopisywany do listy trojkatow.
+  function addCylinder(arr, p1, p2, r1, r2, sides) {
+    var dx = p2[0] - p1[0], dy = p2[1] - p1[1], dz = p2[2] - p1[2];
+    var len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (len < 0.01) return;
+    var ax = dx / len, ay = dy / len, az = dz / len;
+    var ref = Math.abs(az) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+    // u = axis x ref, v = axis x u
+    var ux = ay * ref[2] - az * ref[1], uy = az * ref[0] - ax * ref[2], uz = ax * ref[1] - ay * ref[0];
+    var ul = Math.sqrt(ux * ux + uy * uy + uz * uz) || 1;
+    ux /= ul; uy /= ul; uz /= ul;
+    var vx = ay * uz - az * uy, vy = az * ux - ax * uz, vz = ax * uy - ay * ux;
+
+    function ring(center, r) {
+      var pts = [];
+      for (var i = 0; i < sides; i++) {
+        var t = i / sides * Math.PI * 2;
+        var co = Math.cos(t) * r, si = Math.sin(t) * r;
+        pts.push([center[0] + ux * co + vx * si, center[1] + uy * co + vy * si, center[2] + uz * co + vz * si]);
+      }
+      return pts;
+    }
+    function tri(a, b, c) { arr.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]); }
+
+    var R1 = ring(p1, r1), R2 = ring(p2, r2);
+    for (var i = 0; i < sides; i++) {
+      var j = (i + 1) % sides;
+      tri(R1[i], R1[j], R2[j]);
+      tri(R1[i], R2[j], R2[i]);
+      tri(p1, R1[j], R1[i]);
+      tri(p2, R2[i], R2[j]);
+    }
+  }
+
+  function segmentFree(tris, index, p1, p2) {
+    var dx = p2[0] - p1[0], dy = p2[1] - p1[1], dz = p2[2] - p1[2];
+    var len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (len < 0.5) return true;
+    var steps = Math.max(2, Math.ceil(len / 1.2));
+    for (var s = 1; s < steps; s++) {
+      var t = s / steps;
+      var along = t * len;
+      if (along < 0.3 || len - along < 0.7) continue; // okolice koncow (kontakt ze scianka)
+      if (pointInSolid(tris, index, p1[0] + dx * t, p1[1] + dy * t, p1[2] + dz * t, 0)) return false;
+    }
+    return true;
+  }
+
+  function planTreeSupports(tris, opts) {
+    var angleRad = (opts.supportAngle || 55) * Math.PI / 180;
+    var cosThresh = Math.cos(angleRad); // |nz| > cos => powierzchnia "podwieszona"
+    var bedX = opts.bedX || 320, bedY = opts.bedY || 320;
+    var index = buildXYIndex(tris);
+    var seen = new Map();
+    var points = [];
+    var nTri = Math.floor(tris.length / 9);
+
+    for (var ti = 0; ti < nTri; ti++) {
+      var b = ti * 9;
+      var ax = tris[b], ay = tris[b + 1], az = tris[b + 2];
+      var bx = tris[b + 3], by = tris[b + 4], bz = tris[b + 5];
+      var cx = tris[b + 6], cy = tris[b + 7], cz = tris[b + 8];
+      // normalna geometryczna
+      var ux = bx - ax, uy = by - ay, uz = bz - az;
+      var vx = cx - ax, vy = cy - ay, vz = cz - az;
+      var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      var nl = Math.sqrt(nx * nx + ny * ny + nz * nz);
+      if (nl < 1e-12) continue;
+      nx /= nl; ny /= nl; nz /= nl;
+      if (Math.abs(nz) <= cosThresh) continue; // za stroma — nie potrzebuje podpory
+      if (nz > 0) { nx = -nx; ny = -ny; nz = -nz; } // orientacja "na zewnatrz / w dol"
+
+      var cenZ = (az + bz + cz) / 3;
+      if (cenZ <= 2.2) continue; // przy samej plycie podpory niepotrzebne
+      var e1 = Math.sqrt(dist2(ax, ay, bx, by) + (az - bz) * (az - bz));
+      var e2 = Math.sqrt(dist2(bx, by, cx, cy) + (bz - cz) * (bz - cz));
+      var e3 = Math.sqrt(dist2(cx, cy, ax, ay) + (cz - az) * (cz - az));
+      var ndiv = Math.max(1, Math.min(40, Math.ceil(Math.max(e1, e2, e3) / 4.0)));
+
+      for (var i = 0; i <= ndiv; i++) {
+        for (var j = 0; j <= ndiv - i; j++) {
+          var wB = i / ndiv, wC = j / ndiv, wA = 1 - wB - wC;
+          var px = ax * wA + bx * wB + cx * wC;
+          var py = ay * wA + by * wB + cy * wC;
+          var pz = az * wA + bz * wB + cz * wC;
+          if (pz <= 2.2) continue;
+          if (ndiv >= 6 && Math.min(wA, wB, wC) < 0.07) continue;
+          var key = Math.round(px / 4.0) + ',' + Math.round(py / 4.0) + ',' + Math.round(pz / 4.0);
+          if (seen.has(key)) continue;
+          seen.set(key, true);
+          // Wymagamy: pod punktem powietrze, nad punktem material (odporne na odwrocone sciany).
+          if (pointInSolid(tris, index, px, py, pz - 0.3, 0.02)) continue;
+          if (!pointInSolid(tris, index, px, py, pz + 0.3, 0.02)) continue;
+          var top = highestTopBelow(tris, index, px, py, pz - 0.2);
+          if (top !== null && pz - top < 1.2) continue; // mala szczelina pod zwisem — sam sie udzwignie
+          points.push({
+            x: px, y: py, z: pz, nx: nx, ny: ny, nz: nz,
+            bottom: (top === null ? 0 : top)
+          });
+        }
+      }
+    }
+
+    if (!points.length) {
+      return { triangles: new Float32Array(0), touchPoints: [], trunkCount: 0, branchCount: 0, pillarCount: 0 };
+    }
+    // Limit punktow dla wydajnosci na telefonie
+    if (points.length > 900) {
+      var stride = Math.ceil(points.length / 900);
+      points = points.filter(function (_, idx) { return idx % stride === 0; });
+    }
+
+    // --- klastry (jeden pien na grupe punktow) ---
+    var clusters = [];
+    for (var pi = 0; pi < points.length; pi++) {
+      var p = points[pi];
+      var best = null, bestScore = Infinity;
+      for (var ci = 0; ci < clusters.length; ci++) {
+        var cl = clusters[ci];
+        var dxy = Math.sqrt(dist2(p.x, p.y, cl.cx, cl.cy));
+        if (dxy > 6.5 || Math.abs(p.z - cl.cz) > 10) continue;
+        var score = dxy + Math.abs(p.z - cl.cz) * 0.3;
+        if (score < bestScore) { bestScore = score; best = cl; }
+      }
+      if (best) {
+        best.pts.push(p);
+        best.sx += p.x; best.sy += p.y; best.sz += p.z;
+        best.cx = best.sx / best.pts.length;
+        best.cy = best.sy / best.pts.length;
+        best.cz = best.sz / best.pts.length;
+      } else {
+        clusters.push({ pts: [p], sx: p.x, sy: p.y, sz: p.z, cx: p.x, cy: p.y, cz: p.z });
+      }
+    }
+
+    var sup = [];
+    var trunkCount = 0, branchCount = 0, pillarCount = 0;
+
+    function addPillar(p) {
+      var bottomC = [p.x + p.nx * 1.0, p.y + p.ny * 1.0, p.z + p.nz * 1.0];
+      addCylinder(sup, [p.x, p.y, p.bottom], bottomC, 1.45, 1.1, 10);
+      pillarCount++;
+    }
+
+    for (var k = 0; k < clusters.length; k++) {
+      var cluster = clusters[k];
+      var minTouchZ = Infinity;
+      for (var q = 0; q < cluster.pts.length; q++) minTouchZ = Math.min(minTouchZ, cluster.pts[q].z);
+      var branchZ = Math.max(1.0, Math.min(minTouchZ - 1.2, minTouchZ * 0.55));
+      if (branchZ < 1.0) branchZ = Math.max(0.4, minTouchZ - 1.2);
+
+      // --- szukamy wolnego miejsca na pien ---
+      var candidates = [[cluster.cx, cluster.cy]];
+      for (var c2 = 0; c2 < cluster.pts.length; c2++) candidates.push([cluster.pts[c2].x, cluster.pts[c2].y]);
+      var radii = [2, 3.5, 5, 7, 9, 12, 15, 18, 22];
+      for (var r = 0; r < radii.length; r++) {
+        for (var a = 0; a < 8; a++) {
+          var ang = a / 8 * Math.PI * 2;
+          candidates.push([cluster.cx + Math.cos(ang) * radii[r], cluster.cy + Math.sin(ang) * radii[r]]);
+        }
+      }
+      var chosen = null, chosenScore = Infinity;
+      for (var candI = 0; candI < candidates.length; candI++) {
+        var candX = candidates[candI][0], candY = candidates[candI][1];
+        if (candX < 3 || candY < 3 || candX > bedX - 3 || candY > bedY - 3) continue;
+        var baseTop = highestTopBelow(tris, index, candX, candY, branchZ - 0.15);
+        var baseZ = (baseTop === null ? 0 : baseTop);
+        if (branchZ - baseZ < 0.8) continue;
+        var iv = solidIntervals(raycastHits(tris, index, candX, candY));
+        var blocked = false;
+        for (var ivI = 0; ivI < iv.length; ivI++) {
+          if (iv[ivI][1] > baseZ + 0.25 && iv[ivI][0] < branchZ - 0.1) { blocked = true; break; }
+        }
+        if (blocked) continue;
+        var candScore = Math.sqrt(dist2(candX, candY, cluster.cx, cluster.cy)) + (baseTop !== null ? 4 : 0);
+        if (candScore < chosenScore) {
+          chosenScore = candScore;
+          chosen = { x: candX, y: candY, baseZ: baseZ };
+        }
+      }
+
+      var branchStart = null;
+      if (chosen) {
+        trunkCount++;
+        if (branchZ - chosen.baseZ > 1.0) {
+          addCylinder(sup, [chosen.x, chosen.y, chosen.baseZ], [chosen.x, chosen.y, branchZ], 2.4, 1.35, 10);
+        }
+        branchStart = [chosen.x, chosen.y, branchZ];
+      }
+
+      // --- galaz (lub slupek) + plasterek stykowy dla kazdego punktu ---
+      for (var t = 0; t < cluster.pts.length; t++) {
+        var tp = cluster.pts[t];
+        var contactBot = [tp.x + tp.nx * 1.0, tp.y + tp.ny * 1.0, tp.z + tp.nz * 1.0];
+        var contactTop = [tp.x + tp.nx * 0.22, tp.y + tp.ny * 0.22, tp.z + tp.nz * 0.22];
+        addCylinder(sup, contactBot, contactTop, 1.15, 1.65, 10);
+        if (branchStart && segmentFree(tris, index, branchStart, contactBot)) {
+          addCylinder(sup, branchStart, contactBot, 1.25, 0.95, 8);
+          branchCount++;
+        } else {
+          addPillar(tp);
+        }
+      }
+    }
+
+    return {
+      triangles: new Float32Array(sup),
+      touchPoints: points,
+      trunkCount: trunkCount,
+      branchCount: branchCount,
+      pillarCount: pillarCount
+    };
+  }
+
+  /* ------------------------------------------------------------------ */
   /* Glowny slicer                                                       */
   /* ------------------------------------------------------------------ */
   async function sliceModel(inputTris, options, onProgress) {
@@ -774,6 +1097,8 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       scale: 1.0,
       center: true,
       skirt: true,
+      supports: true,       // podpory drzewiaste (automatyczne)
+      supportAngle: 55,     // kat zwisu od poziomu [deg], powyzej ktorego wkladamy podpory
       fanOffLayers: 2,
       fanSpeed: 40          // %
     }, options || {});
@@ -816,6 +1141,57 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     var totalLayers = Math.max(1, Math.ceil(modelHeight / opts.layerHeight - 1e-9));
     var LW = opts.lineWidth;
 
+    // --- podpory drzewiaste: planowanie na przeksztalconej siatce modelu ---
+    var supportPlan = null;
+    var supTris = null, supCount = 0;
+    var supMinZs = null, supMaxZs = null, supOrder = null;
+    var supTouchMap = null;
+    if (opts.supports) {
+      if (onProgress) {
+        onProgress(0, totalLayers);
+        await new Promise(function (res) { setTimeout(res, 0); }); // UI zdazy pokazac przygotowywanie
+      }
+      supportPlan = planTreeSupports(tris, opts);
+      if (supportPlan.triangles.length >= 9) {
+        supTris = supportPlan.triangles;
+        supCount = Math.floor(supTris.length / 9);
+        supMinZs = new Float32Array(supCount);
+        supMaxZs = new Float32Array(supCount);
+        supOrder = new Array(supCount);
+        for (var sti = 0; sti < supCount; sti++) {
+          var sb = sti * 9;
+          var sz1 = supTris[sb + 2], sz2 = supTris[sb + 5], sz3 = supTris[sb + 8];
+          supMinZs[sti] = Math.min(sz1, sz2, sz3);
+          supMaxZs[sti] = Math.max(sz1, sz2, sz3);
+          supOrder[sti] = sti;
+        }
+        supOrder.sort(function (a, b) { return supMinZs[a] - supMinZs[b]; });
+        // mapa punktow styku (do rozpoznawania warstw "interface" podpory)
+        supTouchMap = new Map();
+        for (var tpI = 0; tpI < supportPlan.touchPoints.length; tpI++) {
+          var tpp = supportPlan.touchPoints[tpI];
+          var tkey = Math.floor(tpp.x / 5) + ',' + Math.floor(tpp.y / 5);
+          if (!supTouchMap.has(tkey)) supTouchMap.set(tkey, []);
+          supTouchMap.get(tkey).push(tpp);
+        }
+      }
+    }
+    function supportTouchNear(x, y, zSlice) {
+      if (!supTouchMap) return false;
+      var gx = Math.floor(x / 5), gy = Math.floor(y / 5);
+      for (var dx = -1; dx <= 1; dx++) {
+        for (var dy = -1; dy <= 1; dy++) {
+          var arr2 = supTouchMap.get((gx + dx) + ',' + (gy + dy));
+          if (!arr2) continue;
+          for (var i2 = 0; i2 < arr2.length; i2++) {
+            var tqq = arr2[i2];
+            if (Math.abs(tqq.z - zSlice) < 1.4 && dist2(x, y, tqq.x, tqq.y) < 9) return true;
+          }
+        }
+      }
+      return false;
+    }
+
     // min/max Z per trojkat + sortowanie po minZ (aktywna lista warstw)
     var minZs = new Float32Array(triCount);
     var maxZs = new Float32Array(triCount);
@@ -837,12 +1213,15 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     var cur = { x: null, y: null, z: 0 };
     var isRetracted = false;
     var zHopped = false;
+    var supportFilamentMm = 0;
+    var activePathType = null;
 
     function extrudeTo(x, y, speedMmS) {
       var len = Math.sqrt(dist2(cur.x, cur.y, x, y));
       var de = len * opts.layerHeight * LW / FILAMENT_AREA;
       E += de;
       filamentMm += de;
+      if (activePathType === 'support' || activePathType === 'supportInterface') supportFilamentMm += de;
       estTime += len / speedMmS;
       lines.push('G1 X' + x.toFixed(2) + ' Y' + y.toFixed(2) + ' E' + E.toFixed(5) +
         ' F' + Math.round(speedMmS * 60));
@@ -899,19 +1278,25 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       if (path.type === 'outer') speed = opts.printSpeed * 0.55;
       else if (path.type === 'wall') speed = opts.printSpeed * 0.8;
       else if (path.type === 'solid') speed = opts.printSpeed * 0.85;
+      else if (path.type === 'support') speed = opts.printSpeed * 0.65;
+      else if (path.type === 'supportInterface') speed = opts.printSpeed * 0.5;
       else speed = opts.printSpeed;
       if (layerIndex === 0) speed = Math.min(speed, opts.firstLayerSpeed);
       if (speed < 5) speed = 5;
 
+      activePathType = path.type;
       travelTo(pts[0][0], pts[0][1], z, path.canConnect === true);
       doUnretract();
       for (var i = 1; i < pts.length; i++) extrudeTo(pts[i][0], pts[i][1], speed);
       if (path.closed) extrudeTo(pts[0][0], pts[0][1], speed);
+      activePathType = null;
     }
 
     /* ---- glowna petla warstw ---- */
     var active = [];
     var ptr = 0;
+    var supActive = [];
+    var supPtr = 0;
     var firstLayerBoundaries = null;
 
     for (var layer = 0; layer < totalLayers; layer++) {
@@ -1066,8 +1451,72 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         lines.push('M106 S' + Math.round(255 * opts.fanSpeed / 100));
       }
 
-      // kolejnosc: scianki (wewnetrzne -> zewnetrzna), potem infill
-      var ordered = wallPaths.concat(infillPaths);
+      // --- podpory drzewiaste: tnij siatke podpór w tej samej warstwie ---
+      var supportPaths = [];
+      if (supTris) {
+        while (supPtr < supCount && supMinZs[supOrder[supPtr]] <= zSlice) {
+          var soi = supOrder[supPtr++];
+          if (supMaxZs[soi] >= zSlice) supActive.push(soi);
+        }
+        supActive = supActive.filter(function (idx) { return supMaxZs[idx] >= zSlice; });
+
+        var supSegments = [];
+        for (var sai = 0; sai < supActive.length; sai++) {
+          var sbase = supActive[sai] * 9;
+          var shits = [];
+          collectHit(supTris[sbase], supTris[sbase + 1], supTris[sbase + 2],
+                     supTris[sbase + 3], supTris[sbase + 4], supTris[sbase + 5], zSlice, shits);
+          collectHit(supTris[sbase + 3], supTris[sbase + 4], supTris[sbase + 5],
+                     supTris[sbase + 6], supTris[sbase + 7], supTris[sbase + 8], zSlice, shits);
+          collectHit(supTris[sbase + 6], supTris[sbase + 7], supTris[sbase + 8],
+                     supTris[sbase], supTris[sbase + 1], supTris[sbase + 2], zSlice, shits);
+          if (shits.length === 2) supSegments.push([shits[0][0], shits[0][1], shits[1][0], shits[1][1]]);
+        }
+
+        if (supSegments.length) {
+          var supChained = chainSegments(supSegments);
+          for (var sli = 0; sli < supChained.loops.length; sli++) {
+            var sloop = supChained.loops[sli];
+            var scx = 0, scy = 0;
+            var sMinX = Infinity, sMinY = Infinity, sMaxX = -Infinity, sMaxY = -Infinity;
+            for (var spv = 0; spv < sloop.length; spv++) {
+              scx += sloop[spv][0]; scy += sloop[spv][1];
+              if (sloop[spv][0] < sMinX) sMinX = sloop[spv][0];
+              if (sloop[spv][0] > sMaxX) sMaxX = sloop[spv][0];
+              if (sloop[spv][1] < sMinY) sMinY = sloop[spv][1];
+              if (sloop[spv][1] > sMaxY) sMaxY = sloop[spv][1];
+            }
+            scx /= sloop.length; scy /= sloop.length;
+            var isInterface = supportTouchNear(scx, scy, zSlice);
+            var supType = isInterface ? 'supportInterface' : 'support';
+            var sBox = { minX: sMinX, minY: sMinY, maxX: sMaxX, maxY: sMaxY };
+            var sDim = Math.max(sMaxX - sMinX, sMaxY - sMinY);
+            var sBoundary = offsetLoop(sloop, LW);
+            // Cienkie galezie (srednica < 2.8 mm) drukujemy tylko scianka (rurociag),
+            // pnie z rzadkim wypelnieniem, a pelne tylko warstwy stykowe i podstawe pnia.
+            var solidSupport = isInterface || layer < 3;
+            if (sBoundary && (solidSupport || sDim > 2.8)) {
+              var sSpacing = solidSupport ? LW * 0.95 : 1.15;
+              var sInfill = generateInfill([sBoundary], sBox, sSpacing, (layer % 2 === 0) ? 45 : -45);
+              for (var sif = 0; sif < sInfill.length; sif++) {
+                sInfill[sif].type = supType;
+                sInfill[sif].canConnect = true;
+                supportPaths.push(sInfill[sif]);
+              }
+            }
+            supportPaths.push({ pts: sloop, closed: true, type: supType });
+          }
+          for (var sop = 0; sop < supChained.openPaths.length; sop++) {
+            if (supChained.openPaths[sop].length >= 2) {
+              supportPaths.push({ pts: supChained.openPaths[sop], closed: false, type: 'support' });
+            }
+          }
+        }
+      }
+
+      if (supportPaths.length) lines.push(';TYPE:Support (tree)');
+      // kolejnosc: scianki modelu, podpory, potem infill modelu
+      var ordered = wallPaths.concat(supportPaths, infillPaths);
       for (var pp2 = 0; pp2 < ordered.length; pp2++) {
         printPath(ordered[pp2], layer, zTop);
       }
@@ -1091,6 +1540,10 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       '; Temperatura dyszy: ' + opts.nozzleTemp + ' C, stolu: ' + opts.bedTemp + ' C',
       '; Szac. zuzycie filamentu: ' + filamentGrams.toFixed(1) + ' g (' +
         (filamentMm / 1000).toFixed(2) + ' m)',
+      '; Podpory drzewiaste: ' + (supportPlan ?
+        supportPlan.touchPoints.length + ' punktow styku, ' + supportPlan.trunkCount + ' pni, ' +
+        (supportFilamentMm * FILAMENT_AREA / 1000 * PETG_DENSITY).toFixed(1) + ' g filamentu' :
+        'wylaczone') + ' (kat zwisu od ' + opts.supportAngle + ' deg)',
       '; Szac. czas druku: ' + formatTime(estTime),
       '; ====================================================================',
       'M104 S' + opts.nozzleTemp,
@@ -1143,6 +1596,12 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         modelHeight: modelHeight,
         sizeX: scaledSizeX,
         sizeY: scaledSizeY,
+        supportTouchPoints: supportPlan ? supportPlan.touchPoints.length : 0,
+        supportTrunks: supportPlan ? supportPlan.trunkCount : 0,
+        supportBranches: supportPlan ? supportPlan.branchCount : 0,
+        supportPillars: supportPlan ? supportPlan.pillarCount : 0,
+        supportFilamentMm: supportFilamentMm,
+        supportFilamentGrams: supportFilamentMm * FILAMENT_AREA / 1000 * PETG_DENSITY,
         warnings: warnings
       }
     };
@@ -1208,6 +1667,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     parse3MF: parse3MF,
     computeBBox: computeBBox,
     meshVolume: meshVolume,
+    planTreeSupports: planTreeSupports,
     sliceModel: sliceModel,
     formatTime: formatTime,
     FILAMENT_AREA: FILAMENT_AREA
@@ -1393,6 +1853,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 
   function resetResult() {
     $('resultCard').classList.add('hidden');
+    $('statSupports').classList.add('hidden');
     $('progressWrap').classList.add('hidden');
     if (state.resultUrl) { URL.revokeObjectURL(state.resultUrl); state.resultUrl = null; }
     state.resultBlob = null;
@@ -1606,6 +2067,11 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     $(id).addEventListener('change', function () { $('preset').value = 'custom'; });
   });
   $('scale').addEventListener('input', updateModelInfo);
+  $('supportChk').addEventListener('change', function () {
+    $('supportAngle').disabled = !this.checked;
+    $('preset').value = 'custom';
+  });
+  $('supportAngle').addEventListener('change', function () { $('preset').value = 'custom'; });
   refreshSliderLabels();
 
   /* ---------- cięcie ---------- */
@@ -1629,13 +2095,17 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         bedTemp: parseInt($('bed').value, 10),
         printSpeed: parseInt($('speed').value, 10),
         scale: currentScale(),
+        supports: $('supportChk').checked,
+        supportAngle: parseInt($('supportAngle').value, 10),
         center: $('centerChk').checked,
         skirt: $('skirtChk').checked,
         zHop: $('zhopChk').checked ? 0.3 : 0
       }, function (done, total) {
         var pct = Math.round(done / total * 100);
         $('progressFill').style.width = Math.max(2, pct) + '%';
-        $('progressText').textContent = 'Warstwa ' + done + ' z ' + total + ' (' + pct + '%)…';
+        $('progressText').textContent = done === 0
+          ? 'Planuję podpory drzewiaste i przygotowuję warstwy…'
+          : 'Warstwa ' + done + ' z ' + total + ' (' + pct + '%)…';
       });
 
       $('progressFill').style.width = '100%';
@@ -1654,6 +2124,16 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       $('statFilament').textContent = result.stats.filamentGrams.toFixed(1) + ' g';
       $('statTime').textContent = NeptuneSlicer.formatTime(result.stats.printTimeSec);
       $('statSize').textContent = formatBytes(blob.size);
+
+      var supEl = $('statSupports');
+      if (result.stats.supportTouchPoints > 0) {
+        supEl.innerHTML = '🌳 <b>Podpory drzewiaste:</b> ' + result.stats.supportTouchPoints +
+          ' punktów styku, ' + result.stats.supportTrunks + ' pni • ok. ' +
+          result.stats.supportFilamentGrams.toFixed(1) + ' g filamentu na podpory (już wliczone w zużycie powyżej).';
+        supEl.classList.remove('hidden');
+      } else {
+        supEl.classList.add('hidden');
+      }
 
       var rw = $('resultWarn');
       if (result.stats.warnings && result.stats.warnings.length) {
