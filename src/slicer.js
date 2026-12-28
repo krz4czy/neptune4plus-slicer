@@ -1238,12 +1238,119 @@
       activePathType = null;
     }
 
+
+    /* ---- lokalne warstwy solidne (flat top/bottom surfaces) ---- */
+    // Globalne pierwsze/ostatnie warstwy to za mało: płaskie powierzchnie
+    // w środku modelu (np. góra stopy, bark, góra zapinki) też muszą być
+    // pełne, inaczej gyroid wychodzi na wierzch. Wykrywamy urwanie obrysu
+    // między warstwami (próbki odsunięte 1,6 mm od krawędzi, żeby łagodne
+    // kopuły nie były błędnie traktowane jak płaski sufit).
+    var skinFlags = new Uint8Array(totalLayers); // bit1 = dół solidny, bit2 = góra solidna
+    for (var sf0 = 0; sf0 < Math.min(opts.solidLayers, totalLayers); sf0++) skinFlags[sf0] |= 1;
+    for (var sf1 = Math.max(0, totalLayers - opts.solidLayers); sf1 < totalLayers; sf1++) skinFlags[sf1] |= 2;
+    var layerQueue = [];
+    var prevOuterLoops = null;
+
+    function endedLoopCentroids(prevLoops, nextLoops) {
+      var ended = [];
+      for (var i = 0; i < prevLoops.length; i++) {
+        var lp = prevLoops[i];
+        if (lp.length < 3) continue;
+        var inset = offsetLoop(lp, 1.6);
+        if (!inset || inset.length < 3) continue;
+        var cx = 0, cy = 0;
+        for (var v = 0; v < lp.length; v++) { cx += lp[v][0]; cy += lp[v][1]; }
+        cx /= lp.length; cy /= lp.length;
+        var step = Math.max(1, Math.floor(inset.length / 28));
+        var hasOutside = false;
+        for (var j = 0; j < inset.length; j += step) {
+          var inside = false;
+          for (var k = 0; k < nextLoops.length; k++) {
+            if (pointInPolygon(inset[j][0], inset[j][1], nextLoops[k])) { inside = true; break; }
+          }
+          if (!inside) { hasOutside = true; break; }
+        }
+        if (hasOutside) ended.push({ x: cx, y: cy });
+      }
+      return ended;
+    }
+
+    function emitLayer(d) {
+      var layer = d.layer, zTop = d.zTop, zSlice = d.zSlice;
+      var isBottomSolid = (skinFlags[layer] & 1) !== 0;
+      var isTopSolid = (skinFlags[layer] & 2) !== 0;
+      if (layer === 0 && opts.skirt && d.outerLoops.length) {
+        lines.push(';TYPE:Skirt');
+        for (var sk = 0; sk < d.outerLoops.length; sk++) {
+          var skirtPts = offsetLoop(d.outerLoops[sk], -4);
+          if (!skirtPts) continue;
+          var ok = true;
+          for (var sq = 0; sq < skirtPts.length; sq++) {
+            if (skirtPts[sq][0] < 1 || skirtPts[sq][1] < 1 ||
+                skirtPts[sq][0] > opts.bedX - 1 || skirtPts[sq][1] > opts.bedY - 1) { ok = false; break; }
+          }
+          if (!ok) continue;
+          printPath({ pts: skirtPts, closed: true, type: 'wall' }, 0, zTop);
+        }
+      }
+      lines.push(';LAYER:' + (layer + 1) + '/' + totalLayers);
+      if (layer === 0) lines.push(';TYPE:Bottom');
+      if (layer === 0) {
+        lines.push('M106 S0');
+      } else if (layer === opts.fanOffLayers) {
+        lines.push('M106 S' + Math.round(255 * opts.fanSpeed / 100));
+      }
+      var infillPaths = [];
+      if (d.boundaries.length && d.layerBBox.minX !== Infinity) {
+        var solidBnd = null, sparseBnd = null;
+        if (isBottomSolid || isTopSolid) {
+          if (isTopSolid && !isBottomSolid && d.topSolidLoops && d.topSolidLoops.size) {
+            solidBnd = []; sparseBnd = [];
+            for (var bi = 0; bi < d.boundaries.length; bi++) {
+              if (d.topSolidLoops.has(d.boundaryLoops[bi])) solidBnd.push(d.boundaries[bi]);
+              else sparseBnd.push(d.boundaries[bi]);
+            }
+            if (!solidBnd.length) { solidBnd = d.boundaries; sparseBnd = []; }
+          } else {
+            solidBnd = d.boundaries; sparseBnd = [];
+          }
+        } else {
+          sparseBnd = d.boundaries;
+        }
+        if (solidBnd && solidBnd.length) {
+          var solidPaths = generateInfill(solidBnd, d.layerBBox, LW * 0.98,
+            (layer % 2 === 0) ? 45 : -45);
+          for (var sp = 0; sp < solidPaths.length; sp++) {
+            solidPaths[sp].type = 'solid';
+            solidPaths[sp].canConnect = true;
+          }
+          infillPaths = infillPaths.concat(solidPaths);
+        }
+        if (sparseBnd && sparseBnd.length && opts.infillPercent > 0) {
+          var spacing2 = LW * 100 / Math.max(1, opts.infillPercent);
+          var sparse2;
+          if (opts.infillPattern === 'rectilinear') {
+            sparse2 = generateInfill(sparseBnd, d.layerBBox, spacing2,
+              (layer % 2 === 0) ? 45 : -45);
+            for (var ip2 = 0; ip2 < sparse2.length; ip2++) sparse2[ip2].canConnect = true;
+          } else {
+            sparse2 = generateGyroidInfill(sparseBnd, d.layerBBox, spacing2, zSlice);
+          }
+          infillPaths = infillPaths.concat(sparse2);
+        }
+      }
+      if (d.supportPaths.length) lines.push(';TYPE:Support (tree)');
+      var ordered = d.wallPaths.concat(d.supportPaths, infillPaths);
+      for (var pp2 = 0; pp2 < ordered.length; pp2++) {
+        printPath(ordered[pp2], layer, zTop);
+      }
+    }
+
     /* ---- glowna petla warstw ---- */
     var active = [];
     var ptr = 0;
     var supActive = [];
     var supPtr = 0;
-    var firstLayerBoundaries = null;
 
     for (var layer = 0; layer < totalLayers; layer++) {
       var zTop = (layer + 1) * opts.layerHeight;
@@ -1268,7 +1375,7 @@
         collectHit(p0x, p0y, p0z, p1x, p1y, p1z, zSlice, ptsHit);
         collectHit(p1x, p1y, p1z, p2x, p2y, p2z, zSlice, ptsHit);
         collectHit(p2x, p2y, p2z, p0x, p0y, p0z, zSlice, ptsHit);
-        if (ptsHit.length === 2) {
+        if (ptsHit.length === 2 && dist2(ptsHit[0][0], ptsHit[0][1], ptsHit[1][0], ptsHit[1][1]) > 1e-6) {
           segments.push([ptsHit[0][0], ptsHit[0][1], ptsHit[1][0], ptsHit[1][1]]);
         }
       }
@@ -1298,6 +1405,7 @@
       // Scianki (perimetry): od wewnatrz na zewnatrz
       var wallPaths = [];
       var boundaries = []; // do infill: zewnetrzne (po inset scianek) + otwory (po rozwinieciu)
+      var boundaryLoops = []; // obrys źródłowy dla każdego boundary (do lokalnych sufitów)
       var layerBBox = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
 
       for (var oi2 = 0; oi2 < loops.length; oi2++) {
@@ -1333,8 +1441,8 @@
         // granica infillu
         var insetTotal = opts.walls * LW;
         var bnd = loop.isOuter ? offsetLoop(loop.pts, insetTotal) : offsetLoop(loop.pts, -insetTotal);
-        if (bnd) boundaries.push(bnd);
-        else if (opts.walls === 0) boundaries.push(loop.pts);
+        if (bnd) { boundaries.push(bnd); boundaryLoops.push(loop); }
+        else if (opts.walls === 0) { boundaries.push(loop.pts); boundaryLoops.push(loop); }
       }
 
       // Otwarte lancuchy (np. drobne uszkodzenia siatki) — drukuj jako sciane
@@ -1342,65 +1450,6 @@
         if (chained.openPaths[op].length >= 2) {
           wallPaths.push({ pts: chained.openPaths[op], closed: false, type: 'wall' });
         }
-      }
-
-      // Infill / wypelnienie solidne
-      var isBottomSolid = layer < opts.solidLayers;
-      var isTopSolid = layer >= totalLayers - opts.solidLayers;
-      var infillPaths = [];
-      if (boundaries.length && layerBBox.minX !== Infinity) {
-        if (isBottomSolid || isTopSolid || opts.infillPercent <= 0 && (isBottomSolid || isTopSolid)) {
-          // warstwy solidne (dol/gora) zawsze linie gest2, niezaleznie od %
-          var solidPaths = generateInfill(boundaries, layerBBox, LW * 0.98,
-            (layer % 2 === 0) ? 45 : -45);
-          for (var sp = 0; sp < solidPaths.length; sp++) {
-            solidPaths[sp].type = 'solid';
-            solidPaths[sp].canConnect = true;
-          }
-          infillPaths = infillPaths.concat(solidPaths);
-        } else if (opts.infillPercent > 0) {
-          var spacing = LW * 100 / Math.max(1, opts.infillPercent);
-          var sparse;
-          if (opts.infillPattern === 'rectilinear') {
-            sparse = generateInfill(boundaries, layerBBox, spacing,
-              (layer % 2 === 0) ? 45 : -45);
-            for (var ip = 0; ip < sparse.length; ip++) sparse[ip].canConnect = true;
-          } else {
-            // gyroid: sciezki nie laczymy koncowka (krotkie dojazdy to osobne ruchy)
-            sparse = generateGyroidInfill(boundaries, layerBBox, spacing, zSlice);
-          }
-          infillPaths = infillPaths.concat(sparse);
-        }
-      }
-
-      // --- wypisywanie warstwy do G-code ---
-      if (layer === 0) {
-        firstLayerBoundaries = loops.filter(function (l) { return l.isOuter; })
-          .map(function (l) { return l.pts; });
-        // spusta (skirt) — jedna petla 4 mm od modelu, czysci dysze
-        if (opts.skirt && firstLayerBoundaries.length) {
-          lines.push(';TYPE:Skirt');
-          for (var sk = 0; sk < firstLayerBoundaries.length; sk++) {
-            var skirtPts = offsetLoop(firstLayerBoundaries[sk], -4);
-            if (!skirtPts) continue;
-            var ok = true;
-            for (var sq = 0; sq < skirtPts.length; sq++) {
-              if (skirtPts[sq][0] < 1 || skirtPts[sq][1] < 1 ||
-                  skirtPts[sq][0] > opts.bedX - 1 || skirtPts[sq][1] > opts.bedY - 1) { ok = false; break; }
-            }
-            if (!ok) continue;
-            printPath({ pts: skirtPts, closed: true, type: 'wall' }, 0, zTop);
-          }
-        }
-      }
-
-      lines.push(';LAYER:' + (layer + 1) + '/' + totalLayers);
-      if (layer === 0) lines.push(';TYPE:Bottom');
-      // wentylator: pierwsze warstwy 0, potem PETG umiarkowanie (ok. opts.fanSpeed%)
-      if (layer === 0) {
-        lines.push('M106 S0');
-      } else if (layer === opts.fanOffLayers) {
-        lines.push('M106 S' + Math.round(255 * opts.fanSpeed / 100));
       }
 
       // --- podpory drzewiaste: tnij siatke podpór w tej samej warstwie ---
@@ -1422,7 +1471,7 @@
                      supTris[sbase + 6], supTris[sbase + 7], supTris[sbase + 8], zSlice, shits);
           collectHit(supTris[sbase + 6], supTris[sbase + 7], supTris[sbase + 8],
                      supTris[sbase], supTris[sbase + 1], supTris[sbase + 2], zSlice, shits);
-          if (shits.length === 2) supSegments.push([shits[0][0], shits[0][1], shits[1][0], shits[1][1]]);
+          if (shits.length === 2 && dist2(shits[0][0], shits[0][1], shits[1][0], shits[1][1]) > 1e-6) supSegments.push([shits[0][0], shits[0][1], shits[1][0], shits[1][1]]);
         }
 
         if (supSegments.length) {
@@ -1466,12 +1515,49 @@
         }
       }
 
-      if (supportPaths.length) lines.push(';TYPE:Support (tree)');
-      // kolejnosc: scianki modelu, podpory, potem infill modelu
-      var ordered = wallPaths.concat(supportPaths, infillPaths);
-      for (var pp2 = 0; pp2 < ordered.length; pp2++) {
-        printPath(ordered[pp2], layer, zTop);
+      // lokalne sufity/podłogi: porównaj obrysy z poprzednią warstwą
+      var curOuter = [];
+      for (var co = 0; co < loops.length; co++) if (loops[co].isOuter) curOuter.push(loops[co].pts);
+      if (prevOuterLoops && prevOuterLoops.length && curOuter.length) {
+        var endedTop = endedLoopCentroids(prevOuterLoops, curOuter);
+        if (endedTop.length) {
+          for (var q = 0; q < layerQueue.length; q++) {
+            var qd = layerQueue[q];
+            if (qd.layer < layer - opts.solidLayers || qd.layer >= layer) continue;
+            if (!qd.topSolidLoops) qd.topSolidLoops = new Set();
+            for (var el = 0; el < qd.loops.length; el++) {
+              var qloop = qd.loops[el];
+              if (!qloop.isOuter) continue;
+              var qcx = 0, qcy = 0;
+              for (var qv = 0; qv < qloop.pts.length; qv++) { qcx += qloop.pts[qv][0]; qcy += qloop.pts[qv][1]; }
+              qcx /= qloop.pts.length; qcy /= qloop.pts.length;
+              for (var ec = 0; ec < endedTop.length; ec++) {
+                var edx = qcx - endedTop[ec].x, edy = qcy - endedTop[ec].y;
+                if (edx * edx + edy * edy < 36) { qd.topSolidLoops.add(qloop); break; }
+              }
+            }
+            if (qd.topSolidLoops.size) skinFlags[qd.layer] |= 2;
+          }
+          // warstwy starsze niż kolejka (nie powinno się zdarzyć) też oznacz globalnie
+          for (var k2 = Math.max(0, layer - opts.solidLayers); k2 < layer; k2++) skinFlags[k2] |= 2;
+        }
+        var begunBottom = endedLoopCentroids(curOuter, prevOuterLoops);
+        if (begunBottom.length) {
+          var upTo = Math.min(totalLayers - 1, layer + opts.solidLayers - 1);
+          for (var k3 = layer; k3 <= upTo; k3++) skinFlags[k3] |= 1;
+        }
       }
+      prevOuterLoops = curOuter;
+
+      // kolejkuj warstwę; emituj z opóźnieniem solidLayers, żeby flagi
+      // lokalnych sufitów zdążyły się ustawić przed wypisaniem warstwy
+      layerQueue.push({
+        layer: layer, zTop: zTop, zSlice: zSlice,
+        wallPaths: wallPaths, boundaries: boundaries, layerBBox: layerBBox,
+        supportPaths: supportPaths, outerLoops: curOuter,
+        loops: loops, boundaryLoops: boundaryLoops
+      });
+      while (layerQueue.length > opts.solidLayers) emitLayer(layerQueue.shift());
 
       if (onProgress && (layer % 2 === 0 || layer === totalLayers - 1)) {
         onProgress(layer + 1, totalLayers);
@@ -1479,6 +1565,8 @@
         await new Promise(function (res) { setTimeout(res, 0); });
       }
     }
+
+    while (layerQueue.length) emitLayer(layerQueue.shift());
 
     // ---- naglowek i zakonczenie (dopisywane na poczatku / koncu) ----
     var filamentGrams = filamentMm * FILAMENT_AREA / 1000 * PETG_DENSITY;
@@ -1585,7 +1673,11 @@
     var belowEq1 = z1 <= zPlane, belowEq2 = z2 <= zPlane;
     if ((belowEq1 && above2) || (belowEq2 && above1)) {
       var t = (zPlane - z1) / (z2 - z1);
-      out.push([x1 + (x2 - x1) * t, y1 + (y2 - y1) * t]);
+      // Przy cieciu blisko wierzcholka (t~0/1) dosnapuj punkt do wierzcholka,
+      // inaczej lancuchowanie odcinkow rozrywa petle (luka > tolerancji 0,06 mm).
+      if (t < 0.03) out.push([x1, y1]);
+      else if (t > 0.97) out.push([x2, y2]);
+      else out.push([x1 + (x2 - x1) * t, y1 + (y2 - y1) * t]);
     }
   }
 
