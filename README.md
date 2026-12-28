@@ -1,5 +1,8 @@
 # 🖨️ Neptune Slicer — STL/ZIP → G-code na iPhone'a
 
+**🌐 Strona na żywo:** https://krz4czy.github.io/neptune4plus-slicer/ •
+**📦 Repozytorium:** https://github.com/krz4czy/neptune4plus-slicer
+
 Webappka do cięcia plików **STL** na **.gcode** dla drukarki **Elegoo Neptune 4 Plus**
 (filament **PETG**, dysza 0,4 mm, stół 320×320×385 mm).
 
