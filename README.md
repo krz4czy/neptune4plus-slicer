@@ -20,8 +20,11 @@ wysyłane na serwer. Strona jest statyczna i hostowana na **GitHub Pages**.
   modeli w środku (domyślnie tnie największy). Obsługuje też STL o dziwnej nazwie *wewnątrz* ZIP-a.
 - 🎛️ **Profil PETG** — dysza 242°C, stół 80°C, pierwsza warstwa wolniej, wentylator od 3. warstwy,
   retrakcja + Z-hop dla direct-drive, linia czyszcząca i skirt. Presety: Standard / Mocny / Szybki / Dokładny.
-- ✂️ **Własny slicer w JS** — warstwy, ścianki (3D offset), infill prostoliniowy 45°/−45°,
+- ✂️ **Własny slicer w JS** — warstwy, ścianki (3D offset), infill **gyroid** (domyślnie, prawdziwa
+  powierzchnia TPMS cięta warstwa po warstwie) albo klasyczne linie 45°/−45°,
   warstwy dolne/górne solid, szacunek zużycia filamentu i czasu druku.
+- ⏱️ **Czas druku w G-code** — plik zawiera metadane `;TIME:` oraz `; estimated printing time = …`
+  (format Moonraker/Fluidd), dzięki czemu interfejs drukarki pokazuje pozostały czas i godzinę zakończenia.
 - 🌳 **Automatyczne podpory drzewiaste** — aplikacja sama wykrywa zwisy (sufity,
   daszki, podbródki figury itp.), stawia pnie w wolnym miejscu pod modelem
   (albo na niższej części modelu), a od nich rozchodzą się ukośne gałęzie
@@ -105,7 +108,8 @@ Struktura:
 |---|---|---|
 | Wysokość warstwy | 0,20 mm | 0,12 = detalicznie, 0,28 = szybko |
 | Ścianki | 3 | ile obwiedni; wpływa na wytrzymałość |
-| Wypełnienie | 15% | linie 45°/−45°; dół i góra modelu zawsze pełne (3 warstwy) |
+| Wypełnienie | 15% | dół i góra modelu zawsze pełne (3 warstwy) |
+| Wzór wypełnienia | gyroid | gyroid (falujące 3D) albo proste linie 45°/−45° |
 | Dysza | 242°C | PETG: 230–255°C (zależy od producenta filamentu) |
 | Stół | 80°C | PETG: 70–90°C |
 | Prędkość druku | 50 mm/s | ścianka zewnętrzna wolniej (55%), 1. warstwa 25 mm/s |
@@ -119,7 +123,7 @@ Struktura:
   optymalizacji) — przy bardzo skomplikowanych modelach z krytycznymi, cieniutkimi zwisami
   porównaj wynik w profesjonalnym slicerze na komputerze. Podpory zdejmuj na zimno,
   odłamując je powoli od modelu.
-- To slicer „lekki” (prostoliniowy infill, offset ścianek bez zaawansowanej optymalizacji ścieżek) —
+- To slicer „lekki” (uproszczone infille gyroid/linie, offset ścianek bez zaawansowanej optymalizacji ścieżek) —
   świetny do większości modeli pobieranych z Thingiverse/Printables, ale nie zastąpi w pełni
   profesjonalnego slicera stacjonarnego.
 - Duże modele (setki tysięcy trójkątów) na starszym iPhonie mogą ciąć się kilkadziesiąt sekund —

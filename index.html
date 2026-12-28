@@ -215,6 +215,14 @@ pre{background:#0b101f;border:1px solid #263154;border-radius:12px;padding:12px;
       <input type="range" id="infill" min="0" max="40" step="5" value="15">
     </div>
 
+    <div class="ctl">
+      <label class="flabel" for="infillPattern">Wzór wypełnienia:</label>
+      <select id="infillPattern">
+        <option value="gyroid" selected>Gyroid — falujące 3D</option>
+        <option value="rectilinear">Proste linie 45°/−45°</option>
+      </select>
+    </div>
+
     <div class="grid2">
       <div class="ctl">
         <label class="flabel" for="nozzle">Dysza: <span class="val" id="nozzleVal">242°C</span></label>
@@ -777,6 +785,284 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     return paths;
   }
 
+
+  /* ------------------------------------------------------------------ */
+  /* Wypelnienie gyroid: linie wzdluz przeciecia warstwy z powierzchnia  */
+  /* gyroidu  f(x,y,z) = sin(kx)cos(ky) + sin(ky)cos(kz) + cos(kz)sin(kx) */
+  /* Kontury f = 0 znajdujemy marching squares i przycinamy do wnetrza   */
+  /* granic modelu. Okres dobieramy z gestosci: srednia dlugosc sciezki   */
+  /* na jednostke powierzchni ~ 2.43 / okres, wiec gestosc ~ 2.43*LW/L.   */
+  /* ------------------------------------------------------------------ */
+  function gyroidPeriodForSpacing(spacing) {
+    var per = spacing * 2.43;
+    if (per < 2.4) per = 2.4;
+    if (per > 32) per = 32;
+    return per;
+  }
+
+  function flattenBoundaryEdges(boundaries) {
+    var edges = [];
+    for (var i = 0; i < boundaries.length; i++) {
+      var poly = boundaries[i];
+      for (var j = 0; j < poly.length; j++) {
+        var A = poly[j], B = poly[(j + 1) % poly.length];
+        edges.push([A[0], A[1], B[0], B[1]]);
+      }
+    }
+    return edges;
+  }
+
+  function pointInBoundaries(boundaries, x, y) {
+    var inside = false;
+    for (var i = 0; i < boundaries.length; i++) {
+      if (pointInPolygon(x, y, boundaries[i])) inside = !inside;
+    }
+    return inside;
+  }
+
+  function buildEdgeIndex(edges) {
+    var cell = 5;
+    var map = new Map();
+    var big = [];
+    for (var i = 0; i < edges.length; i++) {
+      var e = edges[i];
+      var cx0 = Math.floor(Math.min(e[0], e[2]) / cell), cx1 = Math.floor(Math.max(e[0], e[2]) / cell);
+      var cy0 = Math.floor(Math.min(e[1], e[3]) / cell), cy1 = Math.floor(Math.max(e[1], e[3]) / cell);
+      if ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) > 36) { big.push(i); continue; }
+      for (var cx = cx0; cx <= cx1; cx++) {
+        for (var cy = cy0; cy <= cy1; cy++) {
+          var key = cx + ',' + cy;
+          if (!map.has(key)) map.set(key, []);
+          map.get(key).push(i);
+        }
+      }
+    }
+    return { map: map, big: big, cell: cell };
+  }
+
+  // Przytnij jeden odcinek do wnetrza granic (even-odd); zwraca liste pododcinkow.
+  function clipSegmentToBoundaries(x1, y1, x2, y2, boundaries, edges, edgeIndex) {
+    var dx = x2 - x1, dy = y2 - y1;
+    var ts = [0, 1];
+    if (Math.abs(dx) > 1e-12 || Math.abs(dy) > 1e-12) {
+      var cand = new Set(edgeIndex.big);
+      var cx0 = Math.floor(Math.min(x1, x2) / edgeIndex.cell), cx1 = Math.floor(Math.max(x1, x2) / edgeIndex.cell);
+      var cy0 = Math.floor(Math.min(y1, y2) / edgeIndex.cell), cy1 = Math.floor(Math.max(y1, y2) / edgeIndex.cell);
+      for (var cx = cx0; cx <= cx1; cx++) {
+        for (var cy = cy0; cy <= cy1; cy++) {
+          var arr = edgeIndex.map.get(cx + ',' + cy);
+          if (arr) for (var ai = 0; ai < arr.length; ai++) cand.add(arr[ai]);
+        }
+      }
+      cand.forEach(function (ei) {
+        var e = edges[ei];
+        var ex = e[2] - e[0], ey = e[3] - e[1];
+        var den = dx * ey - dy * ex;
+        if (Math.abs(den) < 1e-12) return;
+        var axp = e[0] - x1, ayp = e[1] - y1;
+        var t = (axp * ey - ayp * ex) / den;
+        var u = (axp * dy - ayp * dx) / den;
+        if (t > 1e-9 && t < 1 - 1e-9 && u >= -1e-9 && u <= 1 + 1e-9) ts.push(t);
+      });
+    }
+    ts.sort(function (a, b) { return a - b; });
+    var dedup = [];
+    for (var ti = 0; ti < ts.length; ti++) {
+      if (!dedup.length || Math.abs(ts[ti] - dedup[dedup.length - 1]) > 1e-7) dedup.push(ts[ti]);
+    }
+    var out = [];
+    for (var k = 0; k + 1 < dedup.length; k++) {
+      var t0 = dedup[k], t1 = dedup[k + 1];
+      if (t1 - t0 < 1e-9) continue;
+      var mx = x1 + dx * (t0 + t1) / 2, my = y1 + dy * (t0 + t1) / 2;
+      if (pointInBoundaries(boundaries, mx, my)) {
+        out.push([[x1 + dx * t0, y1 + dy * t0], [x1 + dx * t1, y1 + dy * t1]]);
+      }
+    }
+    return out;
+  }
+
+  function clipPolylineToBoundaries(pts, closed, boundaries, edges, edgeIndex) {
+    var result = [];
+    var current = null;
+    var n = closed ? pts.length : pts.length - 1;
+    for (var i = 0; i < n; i++) {
+      var A = pts[i], B = pts[(i + 1) % pts.length];
+      var subs = clipSegmentToBoundaries(A[0], A[1], B[0], B[1], boundaries, edges, edgeIndex);
+      for (var si = 0; si < subs.length; si++) {
+        var sub = subs[si];
+        if (current && dist2(current[current.length - 1][0], current[current.length - 1][1], sub[0][0], sub[0][1]) < 0.0001) {
+          current.push(sub[1]);
+        } else {
+          if (current && current.length >= 2) result.push(current);
+          current = [sub[0], sub[1]];
+        }
+      }
+    }
+    if (current && current.length >= 2) result.push(current);
+    return result;
+  }
+
+  function simplifyOpenPath(pts) {
+    // 1) usun niemal-duplikaty punktow
+    var cleaned = [];
+    for (var i = 0; i < pts.length; i++) {
+      var pt = pts[i];
+      if (!cleaned.length || dist2(pt[0], pt[1], cleaned[cleaned.length - 1][0], cleaned[cleaned.length - 1][1]) > 0.0025) {
+        cleaned.push(pt);
+      }
+    }
+    if (cleaned.length < 3) return cleaned;
+    // 2) Ramer-Douglas-Peucker, epsilon 0.08 mm (przycina gesto probkowane krzywe gyroidu)
+    var keep = new Uint8Array(cleaned.length);
+    keep[0] = 1; keep[cleaned.length - 1] = 1;
+    var stack = [[0, cleaned.length - 1]];
+    var EPS2 = 0.0064; // 0.08^2
+    while (stack.length) {
+      var range = stack.pop();
+      var a = range[0], b = range[1];
+      if (b - a < 2) continue;
+      var ax = cleaned[a][0], ay = cleaned[a][1];
+      var dx = cleaned[b][0] - ax, dy = cleaned[b][1] - ay;
+      var len = Math.sqrt(dx * dx + dy * dy);
+      var maxD2 = EPS2, maxI = -1;
+      for (var k = a + 1; k < b; k++) {
+        var px = cleaned[k][0] - ax, py = cleaned[k][1] - ay;
+        var d2;
+        if (len < 1e-12) d2 = px * px + py * py;
+        else { var cr = px * dy - py * dx; d2 = (cr * cr) / (len * len); }
+        if (d2 > maxD2) { maxD2 = d2; maxI = k; }
+      }
+      if (maxI > 0) {
+        keep[maxI] = 1;
+        stack.push([a, maxI]); stack.push([maxI, b]);
+      }
+    }
+    var rdp = [];
+    for (var r = 0; r < cleaned.length; r++) if (keep[r]) rdp.push(cleaned[r]);
+    // 3) usun wspol-liniowe
+    if (rdp.length < 3) return rdp;
+    var out = [rdp[0]];
+    for (var m = 1; m < rdp.length - 1; m++) {
+      var prev = rdp[m - 1], cur = rdp[m], next = rdp[m + 1];
+      var ax2 = cur[0] - prev[0], ay2 = cur[1] - prev[1];
+      var bx2 = next[0] - cur[0], by2 = next[1] - cur[1];
+      var la = Math.sqrt(ax2 * ax2 + ay2 * ay2), lb = Math.sqrt(bx2 * bx2 + by2 * by2);
+      if (la * lb > 0 && Math.abs(ax2 * by2 - ay2 * bx2) / (la * lb) < 0.02 && ax2 * bx2 + ay2 * by2 > 0) continue;
+      out.push(cur);
+    }
+    out.push(rdp[rdp.length - 1]);
+    return out;
+  }
+
+
+  function rowIntervalsAtY(edges, y) {
+    var xs = [];
+    for (var i = 0; i < edges.length; i++) {
+      var e = edges[i];
+      if ((e[1] > y) !== (e[3] > y)) {
+        var t = (y - e[1]) / (e[3] - e[1]);
+        xs.push(e[0] + t * (e[2] - e[0]));
+      }
+    }
+    xs.sort(function (a, b) { return a - b; });
+    var out = [];
+    for (var k = 0; k + 1 < xs.length; k += 2) out.push([xs[k], xs[k + 1]]);
+    return out;
+  }
+
+  function intervalsOverlap(intervals, xa, xb, pad) {
+    for (var i = 0; i < intervals.length; i++) {
+      if (intervals[i][1] >= xa - pad && intervals[i][0] <= xb + pad) return true;
+    }
+    return false;
+  }
+
+  function generateGyroidInfill(boundaries, bbox2d, spacingTarget, zMid) {
+    if (!boundaries.length || bbox2d.minX === Infinity) return [];
+    var period = gyroidPeriodForSpacing(spacingTarget);
+    var h = period / 10;
+    if (h < 0.35) h = 0.35;
+    if (h > 0.9) h = 0.9;
+    var k = 2 * Math.PI / period;
+    var cosZ = Math.cos(k * zMid);
+
+    var x0 = Math.floor(bbox2d.minX / h) * h, x1 = Math.ceil(bbox2d.maxX / h) * h;
+    var y0 = Math.floor(bbox2d.minY / h) * h, y1 = Math.ceil(bbox2d.maxY / h) * h;
+    var nx = Math.max(2, Math.round((x1 - x0) / h) + 1);
+    var ny = Math.max(2, Math.round((y1 - y0) / h) + 1);
+    // zabezpieczenie przed absurdalnie duza siatka (bardzo duze modele)
+    if (nx * ny > 400000) return [];
+
+    var xs = [], sinX = [];
+    for (var i = 0; i < nx; i++) { var xv = x0 + i * h; xs.push(xv); sinX.push(Math.sin(k * xv)); }
+    var ys = [], sinY = [], cosY = [];
+    for (var j = 0; j < ny; j++) { var yv = y0 + j * h; ys.push(yv); sinY.push(Math.sin(k * yv)); cosY.push(Math.cos(k * yv)); }
+
+    var vals = new Float32Array(nx * ny);
+    for (var jj = 0; jj < ny; jj++) {
+      for (var ii = 0; ii < nx; ii++) {
+        vals[jj * nx + ii] = sinX[ii] * cosY[jj] + cosZ * (sinX[ii] + sinY[jj]);
+      }
+    }
+
+    var edges = flattenBoundaryEdges(boundaries);
+    var rowIntervals = [];
+    for (var rj = 0; rj < ny; rj++) rowIntervals.push(rowIntervalsAtY(edges, ys[rj]));
+
+    var segments = [];
+    function interpH(xa, xb, y, va, vb) { var t = va / (va - vb); return [xa + (xb - xa) * t, y]; }
+    function interpV(x, ya, yb, va, vb) { var t = va / (va - vb); return [x, ya + (yb - ya) * t]; }
+    function pushSeg(a, b) { if (a && b) segments.push([a[0], a[1], b[0], b[1]]); }
+
+    for (var cj = 0; cj < ny - 1; cj++) {
+      for (var ci = 0; ci < nx - 1; ci++) {
+        var xa2 = xs[ci], xb2 = xs[ci + 1], ya2 = ys[cj], yb2 = ys[cj + 1];
+        if (!intervalsOverlap(rowIntervals[cj], xa2, xb2, h) &&
+            !intervalsOverlap(rowIntervals[cj + 1], xa2, xb2, h)) continue;
+        var v00 = vals[cj * nx + ci], v10 = vals[cj * nx + ci + 1];
+        var v11 = vals[(cj + 1) * nx + ci + 1], v01 = vals[(cj + 1) * nx + ci];
+        var bits = (v00 >= 0 ? 1 : 0) | (v10 >= 0 ? 2 : 0) | (v11 >= 0 ? 4 : 0) | (v01 >= 0 ? 8 : 0);
+        if (bits === 0 || bits === 15) continue;
+        var eb = (v00 >= 0) !== (v10 >= 0) ? interpH(xa2, xb2, ya2, v00, v10) : null;
+        var er = (v10 >= 0) !== (v11 >= 0) ? interpV(xb2, ya2, yb2, v10, v11) : null;
+        var et = (v01 >= 0) !== (v11 >= 0) ? interpH(xa2, xb2, yb2, v01, v11) : null;
+        var el = (v00 >= 0) !== (v01 >= 0) ? interpV(xa2, ya2, yb2, v00, v01) : null;
+        switch (bits) {
+          case 1: case 14: pushSeg(el, eb); break;
+          case 2: case 13: pushSeg(eb, er); break;
+          case 3: case 12: pushSeg(el, er); break;
+          case 4: case 11: pushSeg(er, et); break;
+          case 6: case 9: pushSeg(eb, et); break;
+          case 7: case 8: pushSeg(el, et); break;
+          case 5: case 10:
+            var center = (v00 + v10 + v11 + v01) / 4;
+            if ((bits === 5 && center >= 0) || (bits === 10 && center < 0)) {
+              pushSeg(el, et); pushSeg(eb, er);
+            } else {
+              pushSeg(el, eb); pushSeg(er, et);
+            }
+            break;
+        }
+      }
+    }
+    if (!segments.length) return [];
+
+    var chained = chainSegments(segments);
+    var edgeIndex = buildEdgeIndex(edges);
+    var paths = [];
+    function addClipped(pts, closed) {
+      var clipped = clipPolylineToBoundaries(pts, closed, boundaries, edges, edgeIndex);
+      for (var ci2 = 0; ci2 < clipped.length; ci2++) {
+        var simp = simplifyOpenPath(clipped[ci2]);
+        if (simp.length >= 2) paths.push({ pts: simp, closed: false, type: 'infill' });
+      }
+    }
+    for (var li3 = 0; li3 < chained.loops.length; li3++) addClipped(chained.loops[li3], true);
+    for (var oi3 = 0; oi3 < chained.openPaths.length; oi3++) addClipped(chained.openPaths[oi3], false);
+    return paths;
+  }
+
   /* ------------------------------------------------------------------ */
   /* Podpory drzewiaste (tree supports)                                  */
   /* 1) Probkujemy dolne powierzchnie (zwisy) na trojkatach.             */
@@ -1095,6 +1381,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       lineWidth: 0.45,
       walls: 3,
       infillPercent: 15,
+      infillPattern: 'gyroid', // 'gyroid' | 'rectilinear'
       solidLayers: 3,
       nozzleTemp: 242,
       bedTemp: 80,
@@ -1426,9 +1713,15 @@ https://github.com/nodeca/pako/blob/main/LICENSE
           infillPaths = infillPaths.concat(solidPaths);
         } else if (opts.infillPercent > 0) {
           var spacing = LW * 100 / Math.max(1, opts.infillPercent);
-          var sparse = generateInfill(boundaries, layerBBox, spacing,
-            (layer % 2 === 0) ? 45 : -45);
-          for (var ip = 0; ip < sparse.length; ip++) sparse[ip].canConnect = true;
+          var sparse;
+          if (opts.infillPattern === 'rectilinear') {
+            sparse = generateInfill(boundaries, layerBBox, spacing,
+              (layer % 2 === 0) ? 45 : -45);
+            for (var ip = 0; ip < sparse.length; ip++) sparse[ip].canConnect = true;
+          } else {
+            // gyroid: sciezki nie laczymy koncowka (krotkie dojazdy to osobne ruchy)
+            sparse = generateGyroidInfill(boundaries, layerBBox, spacing, zSlice);
+          }
           infillPaths = infillPaths.concat(sparse);
         }
       }
@@ -1542,13 +1835,22 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 
     // ---- naglowek i zakonczenie (dopisywane na poczatku / koncu) ----
     var filamentGrams = filamentMm * FILAMENT_AREA / 1000 * PETG_DENSITY;
+    var _dNow = new Date();
+    function _pad2(v) { return (v < 10 ? '0' : '') + v; }
+    var generatedByLine = '; generated by NeptuneSlicer 1.0 on ' + _dNow.getFullYear() + '-' +
+      _pad2(_dNow.getMonth() + 1) + '-' + _pad2(_dNow.getDate()) + ' at ' +
+      _pad2(_dNow.getHours()) + ':' + _pad2(_dNow.getMinutes()) + ':' + _pad2(_dNow.getSeconds());
+    var estimatedSeconds = Math.round(estTime);
     var header = [
+      generatedByLine,
+      ';TIME:' + estimatedSeconds,
+      '; max_z_height: ' + modelHeight.toFixed(2),
       '; ====================================================================',
       '; Wygenerowane przez Neptune Slicer (webapp) - STL -> G-code',
       '; Drukarka: Elegoo Neptune 4 Plus (Klipper), stol 320x320x385 mm',
       '; Filament: PETG 1.75 mm, dysza 0.4 mm',
       '; Warstwy: ' + totalLayers + ' x ' + opts.layerHeight + ' mm',
-      '; Scianki: ' + opts.walls + ', wypelnienie: ' + opts.infillPercent + '%',
+      '; Scianki: ' + opts.walls + ', wypelnienie: ' + opts.infillPercent + '% (' + opts.infillPattern + ')',
       '; Temperatura dyszy: ' + opts.nozzleTemp + ' C, stolu: ' + opts.bedTemp + ' C',
       '; Szac. zuzycie filamentu: ' + filamentGrams.toFixed(1) + ' g (' +
         (filamentMm / 1000).toFixed(2) + ' m)',
@@ -1591,6 +1893,17 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       'G90',
       'G1 X10 Y' + (opts.bedY - 10) + ' F6000',
       'M84',
+      '',
+      '; --- Metadane dla Moonraker/Fluidd (format zgodny z PrusaSlicer/Orca) ---',
+      '; estimated printing time = ' + formatDurationMeta(estimatedSeconds),
+      '; layer_height = ' + opts.layerHeight,
+      '; first_layer_height = ' + opts.layerHeight,
+      '; filament used [mm] = ' + filamentMm.toFixed(1),
+      '; filament used [g] = ' + filamentGrams.toFixed(1),
+      '; total filament used [g] = ' + filamentGrams.toFixed(1),
+      '; filament_type = PETG',
+      '; filament_settings_id = PETG',
+      '; nozzle_diameter = 0.4',
       '; Wygenerowano lokalnie w przegladarce - sprawdz podglad przed pierwszym wydrukiem!'
     ];
 
@@ -1608,6 +1921,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         modelHeight: modelHeight,
         sizeX: scaledSizeX,
         sizeY: scaledSizeY,
+        infillPattern: opts.infillPattern,
         supportTouchPoints: supportPlan ? supportPlan.touchPoints.length : 0,
         supportTrunks: supportPlan ? supportPlan.trunkCount : 0,
         supportBranches: supportPlan ? supportPlan.branchCount : 0,
@@ -1626,6 +1940,22 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       var t = (zPlane - z1) / (z2 - z1);
       out.push([x1 + (x2 - x1) * t, y1 + (y2 - y1) * t]);
     }
+  }
+
+  // Format czasu dla metadanych Moonrakera (np. "1h 5m 30s") — parser Prusa/Orca
+  // w Moonraker spacings szuka wzorcow (\d+)d/(\d+)h/(\d+)m/(\d+)s w tej linii.
+  function formatDurationMeta(sec) {
+    sec = Math.max(0, Math.round(sec));
+    var d = Math.floor(sec / 86400);
+    var h = Math.floor((sec % 86400) / 3600);
+    var m = Math.floor((sec % 3600) / 60);
+    var s = sec % 60;
+    var parts = [];
+    if (d) parts.push(d + 'd');
+    if (h || d) parts.push(h + 'h');
+    if (m || h || d) parts.push(m + 'm');
+    parts.push(s + 's');
+    return parts.join(' ');
   }
 
   function formatTime(sec) {
@@ -1680,6 +2010,9 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     computeBBox: computeBBox,
     meshVolume: meshVolume,
     planTreeSupports: planTreeSupports,
+    generateGyroidInfill: generateGyroidInfill,
+    generateInfill: generateInfill,
+    formatDurationMeta: formatDurationMeta,
     sliceModel: sliceModel,
     formatTime: formatTime,
     FILAMENT_AREA: FILAMENT_AREA
@@ -2100,10 +2433,10 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 
   /* ---------- presety i slidery ---------- */
   var PRESETS = {
-    standard: { layerHeight: '0.2', walls: '3', infill: 15, nozzle: 242, bed: 80, speed: 50 },
-    mocny:    { layerHeight: '0.2', walls: '4', infill: 30, nozzle: 245, bed: 80, speed: 45 },
-    szybki:   { layerHeight: '0.28', walls: '2', infill: 10, nozzle: 240, bed: 75, speed: 65 },
-    dokladny: { layerHeight: '0.12', walls: '3', infill: 20, nozzle: 240, bed: 80, speed: 35 }
+    standard: { layerHeight: '0.2', walls: '3', infill: 15, infillPattern: 'gyroid', nozzle: 242, bed: 80, speed: 50 },
+    mocny:    { layerHeight: '0.2', walls: '4', infill: 30, infillPattern: 'gyroid', nozzle: 245, bed: 80, speed: 45 },
+    szybki:   { layerHeight: '0.28', walls: '2', infill: 10, infillPattern: 'rectilinear', nozzle: 240, bed: 75, speed: 65 },
+    dokladny: { layerHeight: '0.12', walls: '3', infill: 20, infillPattern: 'gyroid', nozzle: 240, bed: 80, speed: 35 }
   };
 
   function refreshSliderLabels() {
@@ -2118,6 +2451,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     $('layerHeight').value = p.layerHeight;
     $('walls').value = String(p.walls);
     $('infill').value = p.infill;
+    if (p.infillPattern) $('infillPattern').value = p.infillPattern;
     $('nozzle').value = p.nozzle;
     $('bed').value = p.bed;
     $('speed').value = p.speed;
@@ -2130,7 +2464,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       $('preset').value = 'custom';
     });
   });
-  ['layerHeight', 'walls'].forEach(function (id) {
+  ['layerHeight', 'walls', 'infillPattern'].forEach(function (id) {
     $(id).addEventListener('change', function () { $('preset').value = 'custom'; });
   });
   $('scale').addEventListener('input', updateModelInfo);
@@ -2158,6 +2492,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         layerHeight: parseFloat($('layerHeight').value),
         walls: parseInt($('walls').value, 10),
         infillPercent: parseInt($('infill').value, 10),
+        infillPattern: $('infillPattern').value,
         nozzleTemp: parseInt($('nozzle').value, 10),
         bedTemp: parseInt($('bed').value, 10),
         printSpeed: parseInt($('speed').value, 10),

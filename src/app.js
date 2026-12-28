@@ -411,10 +411,10 @@
 
   /* ---------- presety i slidery ---------- */
   var PRESETS = {
-    standard: { layerHeight: '0.2', walls: '3', infill: 15, nozzle: 242, bed: 80, speed: 50 },
-    mocny:    { layerHeight: '0.2', walls: '4', infill: 30, nozzle: 245, bed: 80, speed: 45 },
-    szybki:   { layerHeight: '0.28', walls: '2', infill: 10, nozzle: 240, bed: 75, speed: 65 },
-    dokladny: { layerHeight: '0.12', walls: '3', infill: 20, nozzle: 240, bed: 80, speed: 35 }
+    standard: { layerHeight: '0.2', walls: '3', infill: 15, infillPattern: 'gyroid', nozzle: 242, bed: 80, speed: 50 },
+    mocny:    { layerHeight: '0.2', walls: '4', infill: 30, infillPattern: 'gyroid', nozzle: 245, bed: 80, speed: 45 },
+    szybki:   { layerHeight: '0.28', walls: '2', infill: 10, infillPattern: 'rectilinear', nozzle: 240, bed: 75, speed: 65 },
+    dokladny: { layerHeight: '0.12', walls: '3', infill: 20, infillPattern: 'gyroid', nozzle: 240, bed: 80, speed: 35 }
   };
 
   function refreshSliderLabels() {
@@ -429,6 +429,7 @@
     $('layerHeight').value = p.layerHeight;
     $('walls').value = String(p.walls);
     $('infill').value = p.infill;
+    if (p.infillPattern) $('infillPattern').value = p.infillPattern;
     $('nozzle').value = p.nozzle;
     $('bed').value = p.bed;
     $('speed').value = p.speed;
@@ -441,7 +442,7 @@
       $('preset').value = 'custom';
     });
   });
-  ['layerHeight', 'walls'].forEach(function (id) {
+  ['layerHeight', 'walls', 'infillPattern'].forEach(function (id) {
     $(id).addEventListener('change', function () { $('preset').value = 'custom'; });
   });
   $('scale').addEventListener('input', updateModelInfo);
@@ -469,6 +470,7 @@
         layerHeight: parseFloat($('layerHeight').value),
         walls: parseInt($('walls').value, 10),
         infillPercent: parseInt($('infill').value, 10),
+        infillPattern: $('infillPattern').value,
         nozzleTemp: parseInt($('nozzle').value, 10),
         bedTemp: parseInt($('bed').value, 10),
         printSpeed: parseInt($('speed').value, 10),

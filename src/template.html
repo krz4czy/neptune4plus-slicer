@@ -110,6 +110,14 @@
       <input type="range" id="infill" min="0" max="40" step="5" value="15">
     </div>
 
+    <div class="ctl">
+      <label class="flabel" for="infillPattern">Wzór wypełnienia:</label>
+      <select id="infillPattern">
+        <option value="gyroid" selected>Gyroid — falujące 3D</option>
+        <option value="rectilinear">Proste linie 45°/−45°</option>
+      </select>
+    </div>
+
     <div class="grid2">
       <div class="ctl">
         <label class="flabel" for="nozzle">Dysza: <span class="val" id="nozzleVal">242°C</span></label>
