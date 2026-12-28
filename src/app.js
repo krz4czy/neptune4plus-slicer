@@ -411,10 +411,10 @@
 
   /* ---------- presety i slidery ---------- */
   var PRESETS = {
-    standard: { layerHeight: '0.2', walls: '3', infill: 15, infillPattern: 'gyroid', nozzle: 242, bed: 80, speed: 90 },
-    mocny:    { layerHeight: '0.2', walls: '4', infill: 30, infillPattern: 'gyroid', nozzle: 245, bed: 80, speed: 70 },
-    szybki:   { layerHeight: '0.28', walls: '2', infill: 10, infillPattern: 'rectilinear', nozzle: 240, bed: 75, speed: 110 },
-    dokladny: { layerHeight: '0.12', walls: '3', infill: 20, infillPattern: 'gyroid', nozzle: 240, bed: 80, speed: 55 }
+    standard: { layerHeight: '0.2', walls: '3', infill: 15, infillPattern: 'gyroid', nozzle: 242, bed: 80, speed: 80 },
+    mocny:    { layerHeight: '0.2', walls: '4', infill: 30, infillPattern: 'gyroid', nozzle: 245, bed: 80, speed: 60 },
+    szybki:   { layerHeight: '0.28', walls: '2', infill: 10, infillPattern: 'rectilinear', nozzle: 240, bed: 75, speed: 100 },
+    dokladny: { layerHeight: '0.12', walls: '3', infill: 20, infillPattern: 'gyroid', nozzle: 240, bed: 80, speed: 45 }
   };
 
   function refreshSliderLabels() {

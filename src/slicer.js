@@ -559,11 +559,11 @@
       }
     }
     if (cleaned.length < 3) return cleaned;
-    // 2) Ramer-Douglas-Peucker, epsilon 0.13 mm (przycina gesto probkowane krzywe gyroidu)
+    // 2) Ramer-Douglas-Peucker, epsilon 0.22 mm (przycina gesto probkowane krzywe gyroidu)
     var keep = new Uint8Array(cleaned.length);
     keep[0] = 1; keep[cleaned.length - 1] = 1;
     var stack = [[0, cleaned.length - 1]];
-    var EPS2 = 0.0169; // 0.13^2
+    var EPS2 = 0.0484; // 0.22^2
     while (stack.length) {
       var range = stack.pop();
       var a = range[0], b = range[1];
@@ -627,9 +627,9 @@
   function generateGyroidInfill(boundaries, bbox2d, spacingTarget, zMid) {
     if (!boundaries.length || bbox2d.minX === Infinity) return [];
     var period = gyroidPeriodForSpacing(spacingTarget);
-    var h = period / 10;
-    if (h < 0.35) h = 0.35;
-    if (h > 0.9) h = 0.9;
+    var h = period / 7;
+    if (h < 0.5) h = 0.5;
+    if (h > 1.15) h = 1.15;
     var k = 2 * Math.PI / period;
     var cosZ = Math.cos(k * zMid);
 
@@ -1031,7 +1031,11 @@
       solidLayers: 3,
       nozzleTemp: 242,
       bedTemp: 80,
-      printSpeed: 90,       // mm/s (Neptune 4 Plus / Klipper)
+      printSpeed: 80,       // mm/s (Neptune 4 Plus / Klipper)
+      maxFlow: 10,          // mm3/s — limit przepływu PETG dla gorącej końcówki
+      printAccel: 2500,     // mm/s2 — estymata czasu (przyspieszenia Klippera)
+      travelAccel: 5000,    // mm/s2
+      junctionDeviation: 0.05, // mm — estymata prędkości na zakrętach
       firstLayerSpeed: 30,  // mm/s
       travelSpeed: 250,     // mm/s
       retraction: 0.8,      // mm (direct drive)
@@ -1161,13 +1165,65 @@
     var supportFilamentMm = 0;
     var activePathType = null;
 
+    function trapTime(d, v, a) {
+      if (d <= 1e-9 || v <= 0) return 0;
+      if (d < v * v / a) return 2 * Math.sqrt(d / a);
+      return d / v + v / a;
+    }
+    // Czas ścieżki z przyspieszeniami i zwalnianiem na zakrętach (junction deviation).
+    // Samo dzielenie długości/prędkość zaniżało czas nawet 2-3x na gęstym gyroidzie.
+    function pathTime(pts, closed, speed) {
+      var A = opts.printAccel, JD = opts.junctionDeviation;
+      var lens = [], ux = [], uy = [];
+      var n = pts.length, cnt = closed ? n : n - 1;
+      for (var i = 0; i < cnt; i++) {
+        var p = pts[i], q = pts[(i + 1) % n];
+        var dx = q[0] - p[0], dy = q[1] - p[1], len = Math.sqrt(dx * dx + dy * dy);
+        if (len < 1e-9) continue;
+        lens.push(len); ux.push(dx / len); uy.push(dy / len);
+      }
+      var m = lens.length;
+      if (!m) return 0;
+      if (m === 1) return trapTime(lens[0], speed, A);
+      var cs = new Array(m + 1);
+      for (var i2 = 0; i2 <= m; i2++) cs[i2] = 0;
+      for (var i3 = 1; i3 < m; i3++) {
+        var dot = -(ux[i3 - 1] * ux[i3] + uy[i3 - 1] * uy[i3]);
+        if (dot > 1) dot = 1; if (dot < -1) dot = -1;
+        var phi = Math.acos(dot), sn = Math.sin(phi / 2);
+        var vc = sn > 0.999 ? speed : Math.sqrt(Math.max(0, A * JD * sn / (1 - sn)));
+        cs[i3] = Math.min(vc, speed);
+      }
+      for (var f = 0; f < m; f++) {
+        var lim = Math.sqrt(cs[f] * cs[f] + 2 * A * lens[f]);
+        if (cs[f + 1] > lim) cs[f + 1] = lim;
+        if (cs[f + 1] > speed) cs[f + 1] = speed;
+      }
+      for (var b = m - 1; b >= 0; b--) {
+        var lim2 = Math.sqrt(cs[b + 1] * cs[b + 1] + 2 * A * lens[b]);
+        if (cs[b] > lim2) cs[b] = lim2;
+        if (cs[b] > speed) cs[b] = speed;
+      }
+      var t = 0;
+      for (var s2 = 0; s2 < m; s2++) {
+        var d = lens[s2], v0 = cs[s2], v1 = cs[s2 + 1];
+        var dacc = (2 * speed * speed - v0 * v0 - v1 * v1) / (2 * A);
+        if (dacc >= d) {
+          var vp = Math.sqrt(Math.max(0, (2 * A * d + v0 * v0 + v1 * v1) / 2));
+          t += (vp - v0) / A + (vp - v1) / A;
+        } else {
+          t += (speed - v0) / A + (speed - v1) / A + (d - dacc) / speed;
+        }
+      }
+      return t;
+    }
+
     function extrudeTo(x, y, speedMmS) {
       var len = Math.sqrt(dist2(cur.x, cur.y, x, y));
       var de = len * opts.layerHeight * LW / FILAMENT_AREA;
       E += de;
       filamentMm += de;
       if (activePathType === 'support' || activePathType === 'supportInterface') supportFilamentMm += de;
-      estTime += len / speedMmS;
       lines.push('G1 X' + x.toFixed(2) + ' Y' + y.toFixed(2) + ' E' + E.toFixed(5) +
         ' F' + Math.round(speedMmS * 60));
       cur.x = x; cur.y = y;
@@ -1198,21 +1254,24 @@
       if (allowConnect && d < 2.2 && !isRetracted) {
         // krotkie polaczenie (np. snake infill) — wytlaczaj w trakcie dojazdu
         extrudeTo(x, y, opts.printSpeed * 0.8);
+        estTime += trapTime(Math.sqrt(dist2(cur.x, cur.y, x, y)) || d, opts.printSpeed * 0.8, opts.printAccel);
         return;
       }
       if (d > 0.8) {
         doRetract();
         if (opts.zHop > 0) {
           lines.push('G1 Z' + (z + opts.zHop).toFixed(3) + ' F1200');
+          estTime += trapTime(opts.zHop, 20, opts.travelAccel);
           zHopped = true;
         }
       }
       lines.push('G0 X' + x.toFixed(2) + ' Y' + y.toFixed(2) +
         ' F' + Math.round(opts.travelSpeed * 60));
       cur.x = x; cur.y = y;
-      estTime += d / opts.travelSpeed;
+      estTime += trapTime(d, opts.travelSpeed, opts.travelAccel);
       if (zHopped) {
         lines.push('G1 Z' + z.toFixed(3) + ' F1200');
+        estTime += trapTime(opts.zHop, 20, opts.travelAccel);
         zHopped = false;
       }
       cur.z = z;
@@ -1228,6 +1287,8 @@
       else if (path.type === 'supportInterface') speed = opts.printSpeed * 0.5;
       else speed = opts.printSpeed;
       if (layerIndex === 0) speed = Math.min(speed, opts.firstLayerSpeed);
+      var flowCap = opts.maxFlow / (opts.layerHeight * LW);
+      if (speed > flowCap) speed = flowCap;
       if (speed < 5) speed = 5;
 
       activePathType = path.type;
@@ -1235,6 +1296,7 @@
       doUnretract();
       for (var i = 1; i < pts.length; i++) extrudeTo(pts[i][0], pts[i][1], speed);
       if (path.closed) extrudeTo(pts[0][0], pts[0][1], speed);
+      estTime += pathTime(pts, path.closed, speed);
       activePathType = null;
     }
 
