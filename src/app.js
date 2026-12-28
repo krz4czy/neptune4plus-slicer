@@ -12,6 +12,8 @@
     resultBlob: null,
     resultUrl: null,
     resultName: '',
+    resultFile: null,     // File (blob) do Web Share na iOS
+    downloadMode: 'download', // 'download' | 'share' (iOS: udostepnianie zamiast <a download>)
     view: { az: 0.75, el: 0.55 }
   };
 
@@ -180,7 +182,60 @@
     $('progressWrap').classList.add('hidden');
     if (state.resultUrl) { URL.revokeObjectURL(state.resultUrl); state.resultUrl = null; }
     state.resultBlob = null;
+    state.resultFile = null;
+    state.downloadMode = 'download';
+    var dlBtnReset = $('btnDownload');
+    if (dlBtnReset) dlBtnReset.innerHTML = '⬇️&nbsp; Pobierz plik .gcode';
   }
+
+  /* Pobieranie pliku wynikowego.
+     UWAGA iOS: Safari nie obsluguje rzetelnie <a download> z blobem
+     (przy text/plain otwiera podglad zamiast pobrac), dlatego:
+     - na iOS glowny przycisk wywoluje Web Share z plikiem („Zapisz w Plikach”),
+     - na innych platformach programowy klik w <a> ze swiezym blob URL,
+     - zawsze dostepny jest przycisk podgladu jako droga ratunkowa. */
+  function triggerBrowserDownload() {
+    if (!state.resultBlob) return;
+    var url = URL.createObjectURL(state.resultBlob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = state.resultName || 'model.gcode';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+  }
+
+  $('btnDownload').addEventListener('click', function () {
+    if (!state.resultBlob) return;
+    if (state.downloadMode === 'share' && state.resultFile && navigator.share) {
+      var sharePromise;
+      try {
+        sharePromise = navigator.share({
+          files: [state.resultFile],
+          title: state.resultName || 'model.gcode'
+        });
+      } catch (err) {
+        triggerBrowserDownload();
+        return;
+      }
+      if (sharePromise && sharePromise.catch) {
+        sharePromise.catch(function (err) {
+          if (!err || err.name !== 'AbortError') triggerBrowserDownload();
+        });
+      }
+      return;
+    }
+    triggerBrowserDownload();
+  });
+
+  $('btnOpenGcode').addEventListener('click', function () {
+    if (!state.resultBlob) return;
+    if (!state.resultUrl) state.resultUrl = URL.createObjectURL(state.resultBlob);
+    var w = window.open(state.resultUrl, '_blank');
+    if (!w) window.location.href = state.resultUrl;
+  });
 
   /* ---------- wczytywanie plików (dowolne rozszerzenie) ---------- */
   async function handleFile(file) {
@@ -434,14 +489,16 @@
       $('progressFill').style.width = '100%';
       $('progressText').textContent = 'Gotowe! 🎉';
 
-      var blob = new Blob([result.gcode], { type: 'text/plain;charset=utf-8' });
+      // application/octet-stream: Safari przy text/plain otwiera podglad bloba
+      // zamiast pobrac plik — octet-stream wymusza prawdziwe pobranie/zapis.
+      var blob = new Blob([result.gcode], { type: 'application/octet-stream' });
       state.resultBlob = blob;
       state.resultUrl = URL.createObjectURL(blob);
       state.resultName = state.baseName + '.gcode';
-
-      var dl = $('btnDownload');
-      dl.href = state.resultUrl;
-      dl.setAttribute('download', state.resultName);
+      state.resultFile = null;
+      try {
+        state.resultFile = new File([result.gcode], state.resultName, { type: 'application/octet-stream' });
+      } catch (e) { /* starsze przegladarki bez konstruktora File */ }
 
       $('statLayers').textContent = result.stats.layers.toLocaleString('pl-PL');
       $('statFilament').textContent = result.stats.filamentGrams.toFixed(1) + ' g';
@@ -466,17 +523,19 @@
 
       $('resultCard').classList.remove('hidden');
 
-      var shareBtn = $('btnShare');
+      // Na iOS Safari pobieranie blobow przez <a download> nie dziala niezawodnie,
+      // wiec tam glowny przycisk udostepnia plik (systemowe „Zapisz w Plikach”).
+      var isIOS = /iP(hone|ad|od)/.test(navigator.userAgent || '') ||
+        (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1);
+      var canShareFile = false;
       try {
-        var shareFile = new File([blob], state.resultName, { type: 'text/plain' });
-        if (navigator.canShare && navigator.canShare({ files: [shareFile] })) {
-          shareBtn.style.display = '';
-          shareBtn.onclick = async function () {
-            try { await navigator.share({ files: [shareFile], title: state.resultName }); }
-            catch (e) { /* udostepnianie anulowane przez użytkownika */ }
-          };
-        } else shareBtn.style.display = 'none';
-      } catch (e) { shareBtn.style.display = 'none'; }
+        canShareFile = !!(state.resultFile && navigator.canShare &&
+          navigator.canShare({ files: [state.resultFile] }));
+      } catch (e) { canShareFile = false; }
+      state.downloadMode = (isIOS && canShareFile) ? 'share' : 'download';
+      $('btnDownload').innerHTML = state.downloadMode === 'share'
+        ? '↗️&nbsp; Zapisz plik .gcode (udostępnij)'
+        : '⬇️&nbsp; Pobierz plik .gcode';
 
       $('resultCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (err) {
