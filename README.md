@@ -112,7 +112,11 @@ Struktura:
 | Wzór wypełnienia | gyroid | gyroid (falujące 3D) albo proste linie 45°/−45° |
 | Dysza | 242°C | PETG: 230–255°C (zależy od producenta filamentu) |
 | Stół | 80°C | PETG: 70–90°C |
-| Prędkość druku | 80 mm/s | suwak do 100 mm/s, limit przepływu 10 mm³/s; ścianka zewnętrzna wolniej (55%), 1. warstwa 30 mm/s, dojazdy 250 mm/s; estymata czasu uwzględnia przyspieszenia i zwalnianie na zakrętach |
+| Prędkość druku (wypełnienie) | 80 mm/s | suwak do 100 mm/s, limit przepływu 10 mm³/s; osobno w trybie PRO: ścianka zewn. 45, wewn. 65, warstwy solidne 60 mm/s; 1. warstwa 30 mm/s, dojazdy 250 mm/s; estymata czasu uwzględnia przyspieszenia i zwalnianie na zakrętach |
+| Warstwy górne/dolne (solid) | 3 / 3 | osobno konfigurowalne; płaskie powierzchnie w środku modelu też dostają pełne warstwy |
+| Szew | z tyłu modelu | chowany na tylnej krawędzi obrysu zewnętrznego |
+| Pressure advance | 0,045 mm | `SET_PRESSURE_ADVANCE` w kodzie startowym (PETG direct-drive) |
+| Brim | wyłączony | opcjonalnie 3/5/8 mm pierwszej warstwy |
 | Retrakcja / Z-hop | 0,8 mm / 0,3 mm | direct drive w Neptune 4 Plus |
 | Podpory drzewiaste | włączone | automatyczne; pnie + gałęzie + plasterki styku, interface cięty w połowie prędkości |
 | Kąt zwisu | od 55° od poziomu | 45° = więcej podpór (ostrożniej), 70° = tylko prawie poziome sufity |

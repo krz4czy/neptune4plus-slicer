@@ -1031,7 +1031,16 @@
       solidLayers: 3,
       nozzleTemp: 242,
       bedTemp: 80,
-      printSpeed: 80,       // mm/s (Neptune 4 Plus / Klipper)
+      printSpeed: 80,       // mm/s — bazowa (wypełnienie), o ile nie podano prędkości per typ
+      outerWallSpeed: null, // mm/s — ścianka zewnętrzna (null = 0.55 x printSpeed)
+      innerWallSpeed: null, // mm/s — ścianki wewnętrzne (null = 0.8 x printSpeed)
+      solidSpeed: null,     // mm/s — pełne warstwy góra/dół (null = 0.85 x printSpeed)
+      sparseSpeed: null,    // mm/s — wypełnienie rzadkie (null = printSpeed)
+      topLayers: 3,         // pełne warstwy od góry (też lokalne sufity)
+      bottomLayers: 3,      // pełne warstwy od dołu (też lokalne podłogi)
+      seam: 'rear',         // 'rear' = szew z tyłu modelu, 'none' = jak wyszło
+      brimWidth: 0,         // mm — rąbek pierwszej warstwy (0 = wyłączony)
+      pressureAdvance: 0.045, // mm — SET_PRESSURE_ADVANCE dla direct-drive PETG (0 = wyłączony)
       maxFlow: 10,          // mm3/s — limit przepływu PETG dla gorącej końcówki
       printAccel: 2500,     // mm/s2 — estymata czasu (przyspieszenia Klippera)
       travelAccel: 5000,    // mm/s2
@@ -1051,6 +1060,17 @@
       fanOffLayers: 2,
       fanSpeed: 40          // %
     }, options || {});
+
+    if (options) {
+      if (options.solidLayers != null) {
+        if (options.topLayers == null) opts.topLayers = options.solidLayers;
+        if (options.bottomLayers == null) opts.bottomLayers = options.solidLayers;
+      }
+    }
+    if (opts.outerWallSpeed == null) opts.outerWallSpeed = opts.printSpeed * 0.55;
+    if (opts.innerWallSpeed == null) opts.innerWallSpeed = opts.printSpeed * 0.8;
+    if (opts.solidSpeed == null) opts.solidSpeed = opts.printSpeed * 0.85;
+    if (opts.sparseSpeed == null) opts.sparseSpeed = opts.printSpeed;
 
     var warnings = [];
     var triCount = Math.floor(inputTris.length / 9);
@@ -1252,9 +1272,10 @@
       var d = Math.sqrt(dist2(cur.x, cur.y, x, y));
       if (d < 0.01) return;
       if (allowConnect && d < 2.2 && !isRetracted) {
-        // krotkie polaczenie (np. snake infill) — wytlaczaj w trakcie dojazdu
-        extrudeTo(x, y, opts.printSpeed * 0.8);
-        estTime += trapTime(Math.sqrt(dist2(cur.x, cur.y, x, y)) || d, opts.printSpeed * 0.8, opts.printAccel);
+        // krotkie polaczenie (np. snake infill) — wytlaczaj w trakcie dojazdu (limit przeplywu!)
+        var connSpeed = Math.min(opts.sparseSpeed * 0.8, opts.maxFlow / (opts.layerHeight * LW));
+        extrudeTo(x, y, connSpeed);
+        estTime += trapTime(d, connSpeed, opts.printAccel);
         return;
       }
       if (d > 0.8) {
@@ -1280,12 +1301,12 @@
       var pts = path.pts;
       if (pts.length < 2) return;
       var speed;
-      if (path.type === 'outer') speed = opts.printSpeed * 0.55;
-      else if (path.type === 'wall') speed = opts.printSpeed * 0.8;
-      else if (path.type === 'solid') speed = opts.printSpeed * 0.85;
-      else if (path.type === 'support') speed = opts.printSpeed * 0.65;
-      else if (path.type === 'supportInterface') speed = opts.printSpeed * 0.5;
-      else speed = opts.printSpeed;
+      if (path.type === 'outer') speed = opts.outerWallSpeed;
+      else if (path.type === 'wall') speed = opts.innerWallSpeed;
+      else if (path.type === 'solid') speed = opts.solidSpeed;
+      else if (path.type === 'support') speed = opts.sparseSpeed * 0.65;
+      else if (path.type === 'supportInterface') speed = opts.sparseSpeed * 0.5;
+      else speed = opts.sparseSpeed;
       if (layerIndex === 0) speed = Math.min(speed, opts.firstLayerSpeed);
       var flowCap = opts.maxFlow / (opts.layerHeight * LW);
       if (speed > flowCap) speed = flowCap;
@@ -1308,8 +1329,8 @@
     // między warstwami (próbki odsunięte 1,6 mm od krawędzi, żeby łagodne
     // kopuły nie były błędnie traktowane jak płaski sufit).
     var skinFlags = new Uint8Array(totalLayers); // bit1 = dół solidny, bit2 = góra solidna
-    for (var sf0 = 0; sf0 < Math.min(opts.solidLayers, totalLayers); sf0++) skinFlags[sf0] |= 1;
-    for (var sf1 = Math.max(0, totalLayers - opts.solidLayers); sf1 < totalLayers; sf1++) skinFlags[sf1] |= 2;
+    for (var sf0 = 0; sf0 < Math.min(opts.bottomLayers, totalLayers); sf0++) skinFlags[sf0] |= 1;
+    for (var sf1 = Math.max(0, totalLayers - opts.topLayers); sf1 < totalLayers; sf1++) skinFlags[sf1] |= 2;
     var layerQueue = [];
     var prevOuterLoops = null;
 
@@ -1341,6 +1362,17 @@
       var layer = d.layer, zTop = d.zTop, zSlice = d.zSlice;
       var isBottomSolid = (skinFlags[layer] & 1) !== 0;
       var isTopSolid = (skinFlags[layer] & 2) !== 0;
+      if (layer === 0 && opts.brimWidth > 0 && d.outerLoops.length) {
+        lines.push(';TYPE:Brim');
+        for (var bl = 0; bl < d.outerLoops.length; bl++) {
+          for (var bo = LW * 0.5; bo < opts.brimWidth; bo += LW) {
+            var bpts = offsetLoop(d.outerLoops[bl], -bo);
+            if (bpts && bpts.length >= 3) {
+              printPath({ pts: bpts, closed: true, type: 'wall' }, 0, zTop);
+            }
+          }
+        }
+      }
       if (layer === 0 && opts.skirt && d.outerLoops.length) {
         lines.push(';TYPE:Skirt');
         for (var sk = 0; sk < d.outerLoops.length; sk++) {
@@ -1479,6 +1511,22 @@
           if (vy < layerBBox.minY) layerBBox.minY = vy;
           if (vy > layerBBox.maxY) layerBBox.maxY = vy;
         }
+        // szew z tyłu modelu: obróć obrys tak, by zaczynał się od tylnej krawędzi
+        if (loop.isOuter && opts.seam === 'rear' && loop.pts.length >= 3) {
+          if (signedArea(loop.pts) < 0) loop.pts.reverse(); // CCW: offsetLoop nie odwróci nam startu
+          var cenX = 0;
+          for (var cxq = 0; cxq < loop.pts.length; cxq++) cenX += loop.pts[cxq][0];
+          cenX /= loop.pts.length;
+          var rearIdx = 0, rearY = -Infinity;
+          for (var rj = 0; rj < loop.pts.length; rj++) {
+            var py2 = loop.pts[rj][1];
+            if (py2 > rearY + 1e-9 ||
+                (Math.abs(py2 - rearY) <= 1e-9 && Math.abs(loop.pts[rj][0] - cenX) < Math.abs(loop.pts[rearIdx][0] - cenX))) {
+              rearY = py2; rearIdx = rj;
+            }
+          }
+          if (rearIdx > 0) loop.pts = loop.pts.slice(rearIdx).concat(loop.pts.slice(0, rearIdx));
+        }
         var wallSet = [];
         for (var w = 0; w < opts.walls; w++) {
           var offsetDist = w * LW;
@@ -1585,7 +1633,7 @@
         if (endedTop.length) {
           for (var q = 0; q < layerQueue.length; q++) {
             var qd = layerQueue[q];
-            if (qd.layer < layer - opts.solidLayers || qd.layer >= layer) continue;
+            if (qd.layer < layer - opts.topLayers || qd.layer >= layer) continue;
             if (!qd.topSolidLoops) qd.topSolidLoops = new Set();
             for (var el = 0; el < qd.loops.length; el++) {
               var qloop = qd.loops[el];
@@ -1601,11 +1649,11 @@
             if (qd.topSolidLoops.size) skinFlags[qd.layer] |= 2;
           }
           // warstwy starsze niż kolejka (nie powinno się zdarzyć) też oznacz globalnie
-          for (var k2 = Math.max(0, layer - opts.solidLayers); k2 < layer; k2++) skinFlags[k2] |= 2;
+          for (var k2 = Math.max(0, layer - opts.topLayers); k2 < layer; k2++) skinFlags[k2] |= 2;
         }
         var begunBottom = endedLoopCentroids(curOuter, prevOuterLoops);
         if (begunBottom.length) {
-          var upTo = Math.min(totalLayers - 1, layer + opts.solidLayers - 1);
+          var upTo = Math.min(totalLayers - 1, layer + opts.bottomLayers - 1);
           for (var k3 = layer; k3 <= upTo; k3++) skinFlags[k3] |= 1;
         }
       }
@@ -1619,7 +1667,7 @@
         supportPaths: supportPaths, outerLoops: curOuter,
         loops: loops, boundaryLoops: boundaryLoops
       });
-      while (layerQueue.length > opts.solidLayers) emitLayer(layerQueue.shift());
+      while (layerQueue.length > Math.max(opts.topLayers, opts.bottomLayers)) emitLayer(layerQueue.shift());
 
       if (onProgress && (layer % 2 === 0 || layer === totalLayers - 1)) {
         onProgress(layer + 1, totalLayers);
@@ -1678,6 +1726,8 @@
       ''
     ];
 
+    if (opts.pressureAdvance > 0) header.splice(header.length - 1, 0,
+      'SET_PRESSURE_ADVANCE ADVANCE=' + opts.pressureAdvance.toFixed(3));
     var footer = [
       '',
       '; KONIEC WYDRUKU',

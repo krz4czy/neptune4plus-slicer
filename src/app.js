@@ -411,10 +411,10 @@
 
   /* ---------- presety i slidery ---------- */
   var PRESETS = {
-    standard: { layerHeight: '0.2', walls: '3', infill: 15, infillPattern: 'gyroid', nozzle: 242, bed: 80, speed: 80 },
-    mocny:    { layerHeight: '0.2', walls: '4', infill: 30, infillPattern: 'gyroid', nozzle: 245, bed: 80, speed: 60 },
-    szybki:   { layerHeight: '0.28', walls: '2', infill: 10, infillPattern: 'rectilinear', nozzle: 240, bed: 75, speed: 100 },
-    dokladny: { layerHeight: '0.12', walls: '3', infill: 20, infillPattern: 'gyroid', nozzle: 240, bed: 80, speed: 45 }
+    standard: { layerHeight: '0.2', walls: '3', infill: 15, infillPattern: 'gyroid', nozzle: 245, bed: 80, speed: 80, outer: 45, inner: 65, solid: 60, top: '3', bottom: '3', ka: 0.045, brim: '0' },
+    mocny:    { layerHeight: '0.2', walls: '4', infill: 30, infillPattern: 'gyroid', nozzle: 247, bed: 80, speed: 65, outer: 40, inner: 55, solid: 50, top: '4', bottom: '4', ka: 0.05, brim: '0' },
+    szybki:   { layerHeight: '0.28', walls: '2', infill: 10, infillPattern: 'rectilinear', nozzle: 243, bed: 75, speed: 100, outer: 50, inner: 80, solid: 75, top: '2', bottom: '2', ka: 0.04, brim: '0' },
+    dokladny: { layerHeight: '0.12', walls: '3', infill: 20, infillPattern: 'gyroid', nozzle: 242, bed: 80, speed: 60, outer: 35, inner: 50, solid: 45, top: '4', bottom: '4', ka: 0.04, brim: '0' }
   };
 
   function refreshSliderLabels() {
@@ -422,6 +422,9 @@
     $('nozzleVal').textContent = $('nozzle').value + '°C';
     $('bedVal').textContent = $('bed').value + '°C';
     $('speedVal').textContent = $('speed').value + ' mm/s';
+    if ($('spOuterVal')) $('spOuterVal').textContent = $('spOuter').value + ' mm/s';
+    if ($('spInnerVal')) $('spInnerVal').textContent = $('spInner').value + ' mm/s';
+    if ($('spSolidVal')) $('spSolidVal').textContent = $('spSolid').value + ' mm/s';
   }
   function applyPreset(name) {
     var p = PRESETS[name];
@@ -433,16 +436,19 @@
     $('nozzle').value = p.nozzle;
     $('bed').value = p.bed;
     $('speed').value = p.speed;
+    if ($('spOuter')) { $('spOuter').value = p.outer; $('spInner').value = p.inner; $('spSolid').value = p.solid; }
+    if ($('topLayers')) { $('topLayers').value = p.top; $('bottomLayers').value = p.bottom; }
+    if ($('pAdvance')) { $('pAdvance').value = p.ka; $('brimWidth').value = p.brim; }
     refreshSliderLabels();
   }
   $('preset').addEventListener('change', function () { applyPreset(this.value); });
-  ['infill', 'nozzle', 'bed', 'speed'].forEach(function (id) {
+  ['infill', 'nozzle', 'bed', 'speed', 'spOuter', 'spInner', 'spSolid', 'pAdvance'].forEach(function (id) {
     $(id).addEventListener('input', function () {
       refreshSliderLabels();
       $('preset').value = 'custom';
     });
   });
-  ['layerHeight', 'walls', 'infillPattern'].forEach(function (id) {
+  ['layerHeight', 'walls', 'infillPattern', 'topLayers', 'bottomLayers', 'brimWidth'].forEach(function (id) {
     $(id).addEventListener('change', function () { $('preset').value = 'custom'; });
   });
   $('scale').addEventListener('input', updateModelInfo);
@@ -474,6 +480,14 @@
         nozzleTemp: parseInt($('nozzle').value, 10),
         bedTemp: parseInt($('bed').value, 10),
         printSpeed: parseInt($('speed').value, 10),
+        outerWallSpeed: parseInt($('spOuter').value, 10),
+        innerWallSpeed: parseInt($('spInner').value, 10),
+        solidSpeed: parseInt($('spSolid').value, 10),
+        topLayers: parseInt($('topLayers').value, 10),
+        bottomLayers: parseInt($('bottomLayers').value, 10),
+        pressureAdvance: parseFloat($('pAdvance').value || 0),
+        brimWidth: parseFloat($('brimWidth').value || 0),
+        seam: 'rear',
         scale: currentScale(),
         supports: $('supportChk').checked,
         supportAngle: parseInt($('supportAngle').value, 10),

@@ -157,9 +157,61 @@
       <p class="small-note" style="text-align:left">Kąt liczony od poziomu: poziomy „sufit” (0°) zawsze wymaga podpór, a ściana (90°) nigdy. PETG zwykle daje radę bez podpór do ok. 50–55°.</p>
     </div>
 
+    <details style="margin-top:14px">
+      <summary>⚙️ Tryb profesjonalny — prędkości per typ ścieżki i skóry</summary>
+      <div class="body">
+        <div class="grid2" style="margin-top:8px">
+          <div class="ctl">
+            <label class="flabel" for="spOuter">Ścianka zewn.: <span class="val" id="spOuterVal">45 mm/s</span></label>
+            <input type="range" id="spOuter" min="20" max="80" step="5" value="45">
+          </div>
+          <div class="ctl">
+            <label class="flabel" for="spInner">Ścianka wewn.: <span class="val" id="spInnerVal">65 mm/s</span></label>
+            <input type="range" id="spInner" min="30" max="120" step="5" value="65">
+          </div>
+        </div>
+        <div class="grid2">
+          <div class="ctl">
+            <label class="flabel" for="spSolid">Warstwy solidne: <span class="val" id="spSolidVal">60 mm/s</span></label>
+            <input type="range" id="spSolid" min="30" max="100" step="5" value="60">
+          </div>
+          <div class="ctl">
+            <label class="flabel" for="pAdvance">Pressure advance (mm):</label>
+            <input type="number" id="pAdvance" min="0" max="0.15" step="0.005" value="0.045" inputmode="decimal">
+          </div>
+        </div>
+        <div class="grid2">
+          <div class="ctl">
+            <label class="flabel" for="topLayers">Warstwy górne (solid):</label>
+            <select id="topLayers">
+              <option value="1">1</option><option value="2">2</option>
+              <option value="3" selected>3</option><option value="4">4</option><option value="5">5</option>
+            </select>
+          </div>
+          <div class="ctl">
+            <label class="flabel" for="bottomLayers">Warstwy dolne (solid):</label>
+            <select id="bottomLayers">
+              <option value="1">1</option><option value="2">2</option>
+              <option value="3" selected>3</option><option value="4">4</option><option value="5">5</option>
+            </select>
+          </div>
+        </div>
+        <div class="ctl">
+          <label class="flabel" for="brimWidth">Brim (rąbek przyklejający):</label>
+          <select id="brimWidth">
+            <option value="0" selected>brak</option>
+            <option value="3">3 mm</option>
+            <option value="5">5 mm</option>
+            <option value="8">8 mm</option>
+          </select>
+        </div>
+        <p class="small-note" style="text-align:left">Główny suwak „Prędkość druku” steruje wypełnieniem rzadkim. Limit przepływu 10 mm³/s chroni przed niedolewaniem przy dużych prędkościach; szew chowany jest z tyłu modelu.</p>
+      </div>
+    </details>
+
     <div class="tips">
-      <b>PETG — szybkie porady:</b> stół 80°C i dysza ~242°C to dobry start.
-      Pierwsza warstwa drukuje się wolniej (25 mm/s), żeby się przykleiła.
+      <b>PETG — szybkie porady:</b> stół 80°C i dysza ~245°C to dobry start.
+      Pierwsza warstwa drukuje się wolniej (30 mm/s), żeby się przykleiła.
       Jeśli model odkleja się od stołu — umyj szybę/stal ciepłą wodą z płynem do naczyń i odtłuść.
       Jeśli jest dużo „włosków” (stringing) — zmniejsz retrakcję? Nie: zwiększ temperaturę nie pomoże; obniż dyszę o 3–5°C i włącz Z-hop.
       Podpory zdejmuj po całkowitym ostygnięciu — odłamuj je powoli, podważając od strony modelu; nie ciągnij za cienkie elementy modelu.

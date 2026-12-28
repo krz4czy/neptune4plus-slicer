@@ -158,5 +158,27 @@ function assert(cond, msg) { if (!cond) { console.error('FAIL:', msg); process.e
     'rectilinear nadal dostepny i tez ma ;TIME:');
   assert(resG.gcode !== resR.gcode, 'gyroid i rectilinear daja rozny G-code');
 
+  // 9) PRO: prędkosci per typ, limit przeplywu, seam z tylu, brim, warstwy top/bottom
+  const resPro = await S.sliceModel(cubeG,
+    { layerHeight: 0.2, walls: 3, infillPercent: 15, infillPattern: 'rectilinear', supports: false,
+      printSpeed: 200, outerWallSpeed: 33, innerWallSpeed: 44, solidSpeed: 55, sparseSpeed: 200, brimWidth: 5 });
+  assert(resPro.gcode.includes('F1980'), 'PRO: scianka zewn. 33 mm/s -> F1980');
+  assert(resPro.gcode.includes('F2640'), 'PRO: scianka wewn. 44 mm/s -> F2640');
+  assert(resPro.gcode.includes(';TYPE:Brim'), 'PRO: brim obecny w G-code');
+  assert(resPro.gcode.includes('SET_PRESSURE_ADVANCE'), 'PRO: pressure advance w kodzie startowym');
+  let maxF = 0;
+  for (const mm of resPro.gcode.matchAll(/G1 X[^\n]*E[^\n]*F(\d+)/g)) maxF = Math.max(maxF, parseInt(mm[1], 10));
+  assert(maxF <= 6667, 'PRO: limit przeplywu 10 mm3/s trzyma predkosc wyciskania (max F=' + maxF + ')');
+  const l1part = resPro.gcode.split(';LAYER:1/')[1] || '';
+  const m1 = l1part.match(/G1 X[\d.]+ Y([\d.]+)[^\n]*E/);
+  assert(m1 && parseFloat(m1[1]) > 165, 'PRO: seam z tylu modelu (pierwszy ruch warstwy 1, Y=' + (m1 ? m1[1] : '?') + ')');
+  const resTop1 = await S.sliceModel(cubeG,
+    { layerHeight: 0.2, walls: 3, infillPercent: 10, infillPattern: 'rectilinear', supports: false, topLayers: 1, bottomLayers: 1 });
+  const resTop5 = await S.sliceModel(cubeG,
+    { layerHeight: 0.2, walls: 3, infillPercent: 10, infillPattern: 'rectilinear', supports: false, topLayers: 5, bottomLayers: 5 });
+  assert(resTop5.stats.filamentGrams > resTop1.stats.filamentGrams + 0.25,
+    'PRO: wiecej warstw solidnych = wiecej filamentu (' + resTop1.stats.filamentGrams.toFixed(1) +
+    ' g vs ' + resTop5.stats.filamentGrams.toFixed(1) + ' g)');
+
   console.log('\nWSZYSTKIE TESTY OK');
 })().catch(e => { console.error(e); process.exit(1); });
