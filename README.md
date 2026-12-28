@@ -95,6 +95,7 @@ Struktura:
 | `src/slicer.js` | parser STL/3MF + slicer + generator G-code (Klipper) |
 | `src/app.js` | obsługa plików (dowolne rozszerzenie, ZIP), UI, podgląd 3D |
 | `vendor/jszip.min.js` | JSZip 3.10.1 (MIT) — rozpakowywanie ZIP-ów, osadzany w `index.html` |
+| `icons/` + `manifest.webmanifest` | Ikona na pulpit (180/192/512 + maskable, generowane skryptem `tools/make_icons.py`) i nazwa „Neptune Slicer” po dodaniu strony do ekranu początkowego |
 | `test/slicer.test.js` | testy Node |
 | `.github/workflows/pages.yml` | wdrożenie na GitHub Pages |
 

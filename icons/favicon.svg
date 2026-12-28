@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#24315e"/>
+      <stop offset="1" stop-color="#0d1120"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <!-- rama drukarki -->
+  <rect x="238" y="250" width="56" height="470" fill="#ff7a1a"/>
+  <rect x="730" y="250" width="56" height="470" fill="#ff7a1a"/>
+  <rect x="196" y="196" width="632" height="96" rx="38" fill="#ff7a1a"/>
+  <!-- szpula filamentu -->
+  <circle cx="700" cy="244" r="36" fill="none" stroke="#2b3550" stroke-width="13"/>
+  <circle cx="700" cy="244" r="8" fill="#2b3550"/>
+  <!-- ekranik -->
+  <rect x="232" y="222" width="100" height="46" rx="10" fill="#101728"/>
+  <circle cx="261" cy="245" r="9" fill="#3dd68c"/>
+  <rect x="282" y="240" width="32" height="10" fill="#ffb067"/>
+  <!-- glowica i dysza -->
+  <rect x="416" y="290" width="192" height="104" rx="26" fill="#eef1f8"/>
+  <rect x="476" y="394" width="72" height="50" fill="#2b3550"/>
+  <polygon points="476,444 548,444 512,514" fill="#2b3550"/>
+  <polygon points="497,482 527,482 512,514" fill="#ff7a1a"/>
+  <!-- nitka filamentu -->
+  <line x1="512" y1="514" x2="512" y2="578" stroke="#ffd9b0" stroke-width="10"/>
+  <!-- drukowany przedmiot -->
+  <polygon points="512,568 612,614 512,660 412,614" fill="#ffb067"/>
+  <polygon points="412,614 512,660 512,718 412,672" fill="#e8640c"/>
+  <polygon points="512,660 612,614 612,672 512,718" fill="#c85008"/>
+  <!-- stol -->
+  <rect x="168" y="716" width="688" height="84" rx="30" fill="#34446e"/>
+  <rect x="168" y="716" width="688" height="36" rx="30" fill="#546aa0"/>
+  <rect x="168" y="734" width="688" height="18" fill="#546aa0"/>
+  <rect x="196" y="764" width="632" height="16" fill="#ff7a1a"/>
+  <rect x="240" y="800" width="60" height="34" fill="#2b3550"/>
+  <rect x="724" y="800" width="60" height="34" fill="#2b3550"/>
+</svg>
