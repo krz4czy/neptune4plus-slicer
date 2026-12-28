@@ -236,8 +236,8 @@ pre{background:#0b101f;border:1px solid #263154;border-radius:12px;padding:12px;
 
     <div class="grid2">
       <div class="ctl">
-        <label class="flabel" for="speed">Prędkość druku: <span class="val" id="speedVal">50 mm/s</span></label>
-        <input type="range" id="speed" min="30" max="70" step="5" value="50">
+        <label class="flabel" for="speed">Prędkość druku: <span class="val" id="speedVal">90 mm/s</span></label>
+        <input type="range" id="speed" min="30" max="120" step="5" value="90">
       </div>
       <div class="ctl">
         <label class="flabel" for="scale">Skala modelu:</label>
@@ -913,11 +913,11 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       }
     }
     if (cleaned.length < 3) return cleaned;
-    // 2) Ramer-Douglas-Peucker, epsilon 0.08 mm (przycina gesto probkowane krzywe gyroidu)
+    // 2) Ramer-Douglas-Peucker, epsilon 0.13 mm (przycina gesto probkowane krzywe gyroidu)
     var keep = new Uint8Array(cleaned.length);
     keep[0] = 1; keep[cleaned.length - 1] = 1;
     var stack = [[0, cleaned.length - 1]];
-    var EPS2 = 0.0064; // 0.08^2
+    var EPS2 = 0.0169; // 0.13^2
     while (stack.length) {
       var range = stack.pop();
       var a = range[0], b = range[1];
@@ -1385,9 +1385,9 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       solidLayers: 3,
       nozzleTemp: 242,
       bedTemp: 80,
-      printSpeed: 50,       // mm/s
-      firstLayerSpeed: 25,  // mm/s
-      travelSpeed: 150,     // mm/s
+      printSpeed: 90,       // mm/s (Neptune 4 Plus / Klipper)
+      firstLayerSpeed: 30,  // mm/s
+      travelSpeed: 250,     // mm/s
       retraction: 0.8,      // mm (direct drive)
       retractSpeed: 35,     // mm/s
       zHop: 0.3,            // mm
@@ -1537,6 +1537,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       if (!isRetracted) return;
       E += opts.retraction;
       lines.push('G1 E' + E.toFixed(5) + ' F' + Math.round(opts.retractSpeed * 60));
+      estTime += opts.retraction / opts.retractSpeed;
       isRetracted = false;
     }
     function travelTo(x, y, z, allowConnect) {
@@ -2433,10 +2434,10 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 
   /* ---------- presety i slidery ---------- */
   var PRESETS = {
-    standard: { layerHeight: '0.2', walls: '3', infill: 15, infillPattern: 'gyroid', nozzle: 242, bed: 80, speed: 50 },
-    mocny:    { layerHeight: '0.2', walls: '4', infill: 30, infillPattern: 'gyroid', nozzle: 245, bed: 80, speed: 45 },
-    szybki:   { layerHeight: '0.28', walls: '2', infill: 10, infillPattern: 'rectilinear', nozzle: 240, bed: 75, speed: 65 },
-    dokladny: { layerHeight: '0.12', walls: '3', infill: 20, infillPattern: 'gyroid', nozzle: 240, bed: 80, speed: 35 }
+    standard: { layerHeight: '0.2', walls: '3', infill: 15, infillPattern: 'gyroid', nozzle: 242, bed: 80, speed: 90 },
+    mocny:    { layerHeight: '0.2', walls: '4', infill: 30, infillPattern: 'gyroid', nozzle: 245, bed: 80, speed: 70 },
+    szybki:   { layerHeight: '0.28', walls: '2', infill: 10, infillPattern: 'rectilinear', nozzle: 240, bed: 75, speed: 110 },
+    dokladny: { layerHeight: '0.12', walls: '3', infill: 20, infillPattern: 'gyroid', nozzle: 240, bed: 80, speed: 55 }
   };
 
   function refreshSliderLabels() {

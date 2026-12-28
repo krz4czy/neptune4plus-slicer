@@ -559,11 +559,11 @@
       }
     }
     if (cleaned.length < 3) return cleaned;
-    // 2) Ramer-Douglas-Peucker, epsilon 0.08 mm (przycina gesto probkowane krzywe gyroidu)
+    // 2) Ramer-Douglas-Peucker, epsilon 0.13 mm (przycina gesto probkowane krzywe gyroidu)
     var keep = new Uint8Array(cleaned.length);
     keep[0] = 1; keep[cleaned.length - 1] = 1;
     var stack = [[0, cleaned.length - 1]];
-    var EPS2 = 0.0064; // 0.08^2
+    var EPS2 = 0.0169; // 0.13^2
     while (stack.length) {
       var range = stack.pop();
       var a = range[0], b = range[1];
@@ -1031,9 +1031,9 @@
       solidLayers: 3,
       nozzleTemp: 242,
       bedTemp: 80,
-      printSpeed: 50,       // mm/s
-      firstLayerSpeed: 25,  // mm/s
-      travelSpeed: 150,     // mm/s
+      printSpeed: 90,       // mm/s (Neptune 4 Plus / Klipper)
+      firstLayerSpeed: 30,  // mm/s
+      travelSpeed: 250,     // mm/s
       retraction: 0.8,      // mm (direct drive)
       retractSpeed: 35,     // mm/s
       zHop: 0.3,            // mm
@@ -1183,6 +1183,7 @@
       if (!isRetracted) return;
       E += opts.retraction;
       lines.push('G1 E' + E.toFixed(5) + ' F' + Math.round(opts.retractSpeed * 60));
+      estTime += opts.retraction / opts.retractSpeed;
       isRetracted = false;
     }
     function travelTo(x, y, z, allowConnect) {
