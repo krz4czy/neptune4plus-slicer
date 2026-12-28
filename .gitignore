@@ -1,0 +1,6 @@
+*.gcode
+*.stl
+*.zip
+*.3mf
+.DS_Store
+__pycache__/

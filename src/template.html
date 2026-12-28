@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e1220">
+<meta name="description" content="Neptune Slicer — darmowy slicer STL/ZIP na G-code dla Elegoo Neptune 4 Plus (PETG). Działa w przeglądarce iPhone'a, bez serwera.">
+<title>Neptune Slicer — STL na G-code (Neptune 4 Plus, PETG)</title>
+<style>/*__CSS__*/</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="logo">🖨️</div>
+    <h1>Neptune Slicer</h1>
+    <p class="subtitle">STL (lub ZIP z modelem) → G-code dla <b>Elegoo Neptune 4 Plus</b><br>z filamentem <b>PETG</b>. Wszystko liczy się w przeglądarce — nic nie wysyłasz na żaden serwer.</p>
+    <span class="badge">📱 zrobione z myślą o iPhone</span>
+  </header>
+
+  <!-- ============ KROK 1: PLIK ============ -->
+  <section class="card" id="step1">
+    <h2><span class="stepnum">1</span> Wgraj model</h2>
+    <p class="hint">Możesz wybrać plik <b>o dowolnym rozszerzeniu</b> — także bez rozszerzenia albo z dziwnym (np. <code>.txt</code>). Program rozpoznaje model po zawartości, a nie po nazwie. ZIP rozpakuje automatycznie.</p>
+
+    <!-- WAŻNE pod iOS: input NIE ma atrybutu accept, bo Safari wyszarza pliki,
+         których typu (UTI) nie zna (m.in. .stl). Bez accept Files pozwala wybrać każdy plik. -->
+    <input type="file" id="fileAny" multiple style="display:none">
+    <input type="file" id="fileZip" accept=".zip,.3mf,application/zip,application/x-zip-compressed" multiple style="display:none">
+
+    <button type="button" class="btn-primary" id="btnPickAny">📁&nbsp; Wybierz plik z iPhone'a</button>
+    <div class="row2">
+      <button type="button" class="btn-secondary" id="btnPickZip">🗜️&nbsp; Tylko ZIP</button>
+      <button type="button" class="btn-secondary" id="btnDemo">🎲&nbsp; Model testowy</button>
+    </div>
+    <p class="small-note">Pliki znajdziesz w aplikacji <b>Pliki</b> (iCloud Drive, „Na iPhonie”, pobrane z Safari) albo w innych apkach przez „Udostępnij”.</p>
+
+    <div class="dropzone" id="dropZone">…lub przeciągnij tu plik (działa na komputerze)</div>
+
+    <div class="filebox hidden" id="fileCard">
+      <p class="filename" id="fileName">—</p>
+      <p class="filemeta" id="fileMeta">—</p>
+      <div class="ctl hidden" id="zipSelectWrap" style="margin-top:12px;margin-bottom:2px">
+        <label class="flabel" for="stlSelect">Model znaleziony w ZIP — wybierz, który ciąć:</label>
+        <select id="stlSelect"></select>
+      </div>
+    </div>
+
+    <div class="errorbox hidden" id="errorBox"></div>
+
+    <canvas id="previewCanvas" class="hidden" width="640" height="480"></canvas>
+    <p class="previewHint hidden" id="previewHint">👆 Przeciągnij palcem po podglądzie, żeby obrócić model</p>
+
+    <div class="warnbox hidden" id="modelWarn"></div>
+    <div class="filebox hidden" id="modelInfoBox" style="margin-top:12px">
+      <p class="filemeta" id="modelInfo" style="font-size:14px;color:#cdd7ee">—</p>
+    </div>
+  </section>
+
+  <!-- ============ KROK 2: USTAWIENIA ============ -->
+  <section class="card">
+    <h2><span class="stepnum">2</span> Ustawienia PETG</h2>
+    <p class="hint">Domyślnie ustawiony dobry profil do PETG na Neptune 4 Plus. Zmień tylko, jeśli wiesz, co robisz 🙂</p>
+
+    <div class="ctl">
+      <label class="flabel" for="preset">Profil:</label>
+      <select id="preset">
+        <option value="standard" selected>PETG Standard — 0,20 mm, 15% (do większości modeli)</option>
+        <option value="mocny">PETG Mocny — 0,20 mm, 30%, 4 ścianki (wytrzymałe części)</option>
+        <option value="szybki">PETG Szybki (Szkic) — 0,28 mm, 10% (szybki podgląd/prototyp)</option>
+        <option value="dokladny">PETG Dokładny — 0,12 mm, 20% (ładne detale, długo)</option>
+        <option value="custom">Własne…</option>
+      </select>
+    </div>
+
+    <div class="grid2">
+      <div class="ctl">
+        <label class="flabel" for="layerHeight">Wysokość warstwy:</label>
+        <select id="layerHeight">
+          <option value="0.12">0,12 mm — cienka</option>
+          <option value="0.2" selected>0,20 mm — standard</option>
+          <option value="0.28">0,28 mm — gruba/szybka</option>
+        </select>
+      </div>
+      <div class="ctl">
+        <label class="flabel" for="walls">Ścianki (obwiednie):</label>
+        <select id="walls">
+          <option value="2">2</option>
+          <option value="3" selected>3</option>
+          <option value="4">4</option>
+          <option value="5">5</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="ctl">
+      <label class="flabel" for="infill">Wypełnienie (infill): <span class="val" id="infillVal">15%</span></label>
+      <input type="range" id="infill" min="0" max="40" step="5" value="15">
+    </div>
+
+    <div class="grid2">
+      <div class="ctl">
+        <label class="flabel" for="nozzle">Dysza: <span class="val" id="nozzleVal">242°C</span></label>
+        <input type="range" id="nozzle" min="230" max="255" step="1" value="242">
+      </div>
+      <div class="ctl">
+        <label class="flabel" for="bed">Stół: <span class="val" id="bedVal">80°C</span></label>
+        <input type="range" id="bed" min="70" max="90" step="1" value="80">
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div class="ctl">
+        <label class="flabel" for="speed">Prędkość druku: <span class="val" id="speedVal">50 mm/s</span></label>
+        <input type="range" id="speed" min="30" max="70" step="5" value="50">
+      </div>
+      <div class="ctl">
+        <label class="flabel" for="scale">Skala modelu:</label>
+        <div class="scaleWrap"><input type="number" id="scale" min="5" max="300" step="1" value="100" inputmode="numeric"><span>%</span></div>
+      </div>
+    </div>
+
+    <div class="checks">
+      <label class="check"><input type="checkbox" id="centerChk" checked><span>Wyśrodkuj na stole<small>Model (320×320 mm) zostanie ustawiony na środku stołu Neptune 4 Plus.</small></span></label>
+      <label class="check"><input type="checkbox" id="skirtChk" checked><span>Pętla czyszcząca (skirt)<small>Jedna pętla wokół modelu przed drukiem — oczyszcza dyszę z resztek PETG.</small></span></label>
+      <label class="check"><input type="checkbox" id="zhopChk" checked><span>Unoszenie dyszy przy dojazdach (Z-hop)<small>Zmniejsza ryzyko zadrapań i „włosków” PETG między elementami modelu.</small></span></label>
+    </div>
+
+    <div class="tips">
+      <b>PETG — szybkie porady:</b> stół 80°C i dysza ~242°C to dobry start.
+      Pierwsza warstwa drukuje się wolniej (25 mm/s), żeby się przykleiła.
+      Jeśli model odkleja się od stołu — umyj szybę/stal ciepłą wodą z płynem do naczyń i odtłuść.
+      Jeśli jest dużo „włosków” (stringing) — zmniejsz retrakcję? Nie: zwiększ temperaturę nie pomoże; obniż dyszę o 3–5°C i włącz Z-hop.
+    </div>
+  </section>
+
+  <!-- ============ KROK 3: CIĘCIE ============ -->
+  <section class="card">
+    <h2><span class="stepnum">3</span> Tnij i pobierz G-code</h2>
+    <p class="hint">Cięcie odbywa się na Twoim telefonie/komputerze i może potrwać od kilku sekund (mały model) do minuty (duży model).</p>
+
+    <button type="button" class="btn-primary" id="btnSlice" disabled>✂️&nbsp; Tnij model</button>
+
+    <div class="progressWrap hidden" id="progressWrap">
+      <div class="progressBar"><div class="progressFill" id="progressFill"></div></div>
+      <p id="progressText">Przygotowywanie…</p>
+    </div>
+
+    <div class="hidden" id="resultCard">
+      <div class="statsGrid">
+        <div class="stat"><div class="num" id="statLayers">—</div><div class="lbl">warstw</div></div>
+        <div class="stat"><div class="num" id="statFilament">—</div><div class="lbl">filamentu PETG</div></div>
+        <div class="stat"><div class="num" id="statTime">—</div><div class="lbl">szac. czas druku</div></div>
+        <div class="stat"><div class="num" id="statSize">—</div><div class="lbl">rozmiar pliku .gcode</div></div>
+      </div>
+      <div class="warnbox hidden" id="resultWarn"></div>
+      <div class="resultBtns">
+        <a class="btn btn-ok" id="btnDownload" href="#" download="model.gcode">⬇️&nbsp; Pobierz plik .gcode</a>
+        <button type="button" class="btn-secondary" id="btnShare" style="display:none">↗️&nbsp; Udostępnij / zapisz w Plikach</button>
+      </div>
+      <p class="small-note">Przenieś plik na kartę/USB do Neptune 4 Plus albo wgraj przez Wi-Fi (Klipper / Fluidd), jak zwykle.</p>
+    </div>
+  </section>
+
+  <details>
+    <summary>❓ Plik na iPhonie jest wyszarzony i nie mogę go wybrać</summary>
+    <div class="body">
+      <p>To klasyczny problem Safari: przeglądarka wyszarza pliki, których typu nie rozpoznaje (np. <code>.stl</code>). Ta aplikacja celowo <b>nie ogranicza</b> wyboru plików — przycisk „Wybierz plik” powinien pokazać wszystko.</p>
+      <ul>
+        <li>Jeśli nadal jest wyszarzony: otwórz plik w aplikacji <b>Pliki</b>, stuknij długo → <b>Udostępnij</b> → wybierz tę stronę (otworzy się selector z tym plikiem).</li>
+        <li>ZIP-y wybieraj przyciskiem <b>„Tylko ZIP”</b> — iOS rozpoznaje ZIP-y bez problemu.</li>
+        <li>Po pobraniu pliku z netu znajdziesz go w: Pliki → <b>Pobrane</b> (Downloads).</li>
+      </ul>
+    </div>
+  </details>
+
+  <details>
+    <summary>🔁 Jak przenieść .gcode na drukarkę?</summary>
+    <div class="body">
+      <ul>
+        <li><b>USB/karta:</b> zapisz .gcode w Plikach na iPhonie, potem przez komputer wrzuć na pendrive/kartę i włóż do Neptune 4 Plus.</li>
+        <li><b>Wi-Fi (Klipper/Fluidd):</b> Neptune 4 Plus obsługuje Klippera — wgraj plik przez interfejs Fluidd/Mainsail drukarki (Upload) albo wyślij z komputera.</li>
+        <li>Nazwa pliku powinna kończyć się na <code>.gcode</code> — aplikacja sama tak nazywa wynik.</li>
+      </ul>
+    </div>
+  </details>
+
+  <details>
+    <summary>⚙️ Czego ten slicer (jeszcze) nie robi</summary>
+    <div class="body">
+      <p>To lekki slicer przeglądarkowy, napisany z myślą o szybkim cięciu prostych modeli na telefonie. <b>Nie obsługuje podpór</b> — modele z nawiesami ustawiaj tak, żeby „mosty” były krótkie, albo pocnij je najpierw w Orca/PrusaSlicerze na komputerze. Jeśli model jest duży i skomplikowany, cięcie na iPhonie może potrwać minutę lub dwie — to normalne.</p>
+      <p>Pierwszy wydruk każdego nowego modelu zrób pod nadzorem i sprawdź pierwsze warstwy.</p>
+    </div>
+  </details>
+
+  <footer>
+    Neptune Slicer • STL / ZIP / 3MF → G-code (Klipper)<br>
+    Elegoo Neptune 4 Plus • PETG 1.75 mm • dysza 0,4 mm • stół 320×320×385 mm<br>
+    100% lokalnie w Twojej przeglądarce — zero wysyłania plików na serwer.
+  </footer>
+</div>
+
+<script>/*__JSZIP__*/</script>
+<script>/*__SLICER__*/</script>
+<script>/*__APP__*/</script>
+</body>
+</html>
