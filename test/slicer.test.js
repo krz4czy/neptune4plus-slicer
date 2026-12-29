@@ -180,5 +180,61 @@ function assert(cond, msg) { if (!cond) { console.error('FAIL:', msg); process.e
     'PRO: wiecej warstw solidnych = wiecej filamentu (' + resTop1.stats.filamentGrams.toFixed(1) +
     ' g vs ' + resTop5.stats.filamentGrams.toFixed(1) + ' g)');
 
+
+  // 10) ZIP "wszystkie na stole": pakowanie półkowe + scalanie modeli
+  const sizes10 = [
+    { x: 150, y: 80 }, { x: 80, y: 150 },
+    { x: 100, y: 100 }, { x: 100, y: 100 }, { x: 100, y: 100 }
+  ];
+  const pack10 = S.packModelsOnBed(sizes10, { bedX: 320, bedY: 320, margin: 4, gap: 6 });
+  assert(pack10.fits, 'PACK: 5 modeli miesci sie na stole 320x320 (uzyte ' +
+    Math.round(pack10.usedWidth) + 'x' + Math.round(pack10.usedHeight) + ' mm)');
+  let overlap10 = false;
+  for (let a = 0; a < pack10.placements.length; a++) {
+    for (let b = a + 1; b < pack10.placements.length; b++) {
+      const A = pack10.placements[a], B = pack10.placements[b];
+      const sep = (A.x + A.w <= B.x + 1e-9) || (B.x + B.w <= A.x + 1e-9) ||
+                  (A.y + A.h <= B.y + 1e-9) || (B.y + B.h <= A.y + 1e-9);
+      if (!sep) overlap10 = true;
+    }
+  }
+  assert(!overlap10, 'PACK: zadne dwa modele sie nie nakladaja');
+  const packBig = S.packModelsOnBed([{ x: 400, y: 50 }, { x: 50, y: 50 }]);
+  assert(!packBig.fits, 'PACK: model wiekszy niz stol -> fits=false');
+
+  const cubeA10 = new Float32Array(box(0, 0, 0, 40, 30, 20));
+  const cubeB10 = new Float32Array(box(100, 100, 5, 140, 130, 25)); // ten sam rozmiar, inny offset/Z w STL
+  const parts10 = [{ triangles: cubeA10 }, { triangles: cubeB10 }];
+  const sizesAB = parts10.map(pt => {
+    const bb = S.computeBBox(pt.triangles);
+    return { x: bb.sizeX, y: bb.sizeY, z: bb.sizeZ };
+  });
+  const packAB = S.packModelsOnBed(sizesAB);
+  assert(packAB.fits, 'PACK: dwie kostki miesca sie na stole');
+  const merged10 = S.buildPackedTriangles(parts10, packAB.placements, 1);
+  const bbMerged = S.computeBBox(merged10);
+  assert(Math.abs(bbMerged.sizeX - packAB.usedWidth) < 0.01 &&
+         Math.abs(bbMerged.sizeY - packAB.usedHeight) < 0.01,
+    'PACK: scalona bryla ma wymiary ukladu (' + bbMerged.sizeX.toFixed(1) + 'x' + bbMerged.sizeY.toFixed(1) + ')');
+  assert(Math.abs(bbMerged.minZ) < 0.01, 'PACK: oba modele siedza na stole (minZ=0)');
+  const resOne10 = await S.sliceModel(cubeA10,
+    { layerHeight: 0.2, walls: 3, infillPercent: 10, infillPattern: 'rectilinear', supports: false });
+  const resAll10 = await S.sliceModel(merged10,
+    { layerHeight: 0.2, walls: 3, infillPercent: 10, infillPattern: 'rectilinear', supports: false, scale: 1 });
+  assert(resAll10.stats.filamentGrams > resOne10.stats.filamentGrams * 1.6,
+    'PACK: wspolne ciecie drukuje oba modele (' + resAll10.stats.filamentGrams.toFixed(1) +
+    ' g vs ' + resOne10.stats.filamentGrams.toFixed(1) + ' g pojedynczo)');
+  // obrót o 90 stopni trzyma orientację i mieści się w prostokącie placementu
+  const tall = new Float32Array(box(0, 0, 0, 120, 40, 10));
+  const bbTall = S.computeBBox(tall);
+  const mergedRot = S.buildPackedTriangles([{ triangles: tall }],
+    [{ x: 4, y: 4, w: bbTall.sizeY, h: bbTall.sizeX, rotated: true }], 1);
+  const bbRot = S.computeBBox(mergedRot);
+  assert(Math.abs(bbRot.sizeX - 40) < 0.01 && Math.abs(bbRot.sizeY - 120) < 0.01,
+    'PACK: obrot 90 stopni zamienia X/Y (' + bbRot.sizeX.toFixed(1) + 'x' + bbRot.sizeY.toFixed(1) + ')');
+  const resRot = await S.sliceModel(mergedRot,
+    { layerHeight: 0.2, walls: 2, infillPercent: 0, infillPattern: 'rectilinear', supports: false, scale: 1 });
+  assert(resRot.stats.layers === 50, 'PACK: obrócony model tnie się poprawnie (50 warstw)');
+
   console.log('\nWSZYSTKIE TESTY OK');
 })().catch(e => { console.error(e); process.exit(1); });

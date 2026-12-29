@@ -231,3 +231,13 @@ details.help ul{margin:6px 0;padding-left:20px}
 .ctaBtn{width:auto;flex:none;min-width:172px;min-height:54px;font-size:15.5px}
 @media (max-width:520px){.ctaBtn{min-width:0;flex:0 0 46%}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* ---------- tryby ZIP: pojedynczy vs wszystkie na stole ---------- */
+#zipSelectWrap{margin-top:14px}
+.zipSub{margin-top:14px}
+.zipChecklist{display:flex;flex-direction:column;gap:7px}
+.zipCheckRow{display:flex;align-items:center;gap:11px;background:var(--panel3);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-height:54px;cursor:pointer}
+.zipCheckRow input{width:23px;height:23px;flex:none;accent-color:var(--accent);margin:0}
+.zipCheckRow .zc-name{display:block;font-size:13.5px;font-weight:700;word-break:break-all;line-height:1.35}
+.zipCheckRow .zc-meta{display:block;font-size:11.5px;color:var(--muted);margin-top:1px;font-variant-numeric:tabular-nums}
+.zipCheckRow.is-off{opacity:.45}

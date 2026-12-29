@@ -16,8 +16,13 @@ wysyłane na serwer. Strona jest statyczna i hostowana na **GitHub Pages**.
   Działa też plik bez rozszerzenia albo nazwany np. `.txt`.
   Główny przycisk wyboru celowo **nie ma** atrybutu `accept`, bo Safari na iOS wyszarza
   pliki nieznanych typów (m.in. `.stl`) — to najczęstsza przyczyna „nie mogę wgrać pliku”.
-- 🗜️ **ZIP i 3MF** — po wrzuceniu archiwum aplikacja sama je rozpakowuje i pokazuje listę
-  modeli w środku (domyślnie tnie największy). Obsługuje też STL o dziwnej nazwie *wewnątrz* ZIP-a.
+- 🗜️ **ZIP i 3MF** — po wrzuceniu archiwum aplikacja sama je rozpakowuje. Gdy w ZIP-ie jest
+  kilka modeli, wybierasz tryb: **Pojedynczy model** (lista jak dawniej) albo
+  **Wszystkie na stole** — zaznaczasz, które modele mają trafić do wspólnego wydruku,
+  a aplikacja sama układa je na stole 320 × 320 mm (pakowanie półkowe,58 z obrotem o 90°,
+  gdy się opłaca) i tnie wszystko jednym przebiegiem. Jeśli razem się nie mieszczą,
+  ostrzega przed cięciem i blokuje start do czasu zmniejszenia skali lub odznaczenia modelu.
+  Obsługuje też STL o dziwnej nazwie *wewnątrz* ZIP-a.
 - 🎛️ **Profil PETG** — dysza 242°C, stół 80°C, pierwsza warstwa wolniej, wentylator od 3. warstwy,
   retrakcja + Z-hop dla direct-drive, linia czyszcząca i skirt. Presety: **Referencja** (domyślny — wygląd ze zdjęcia: 0,16 mm, 4 ścianki, 246°C, ścianka zewn. 35 mm/s, gęste błyszczące ścianki i pełne skóry) / Standard / Mocny / Szybki / Dokładny.
 - 🧭 **Interfejs PRO** — zakładki Model / Ustawienia / Eksport ze stałym przyciskiem akcji na dole, cieniowany podgląd 3D (Iso/Przód/Góra/Bok, obrót palcem), karty profili, kontrola przedstartowa (preflight: stół, skóry, temperatury, prędkość ścianki) i zapamiętywanie ustawień w przeglądarce.

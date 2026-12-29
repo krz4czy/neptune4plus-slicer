@@ -106,9 +106,21 @@
         <div class="filebox hidden" id="fileCard">
           <p class="filename" id="fileName">—</p>
           <p class="filemeta" id="fileMeta">—</p>
-          <div class="ctl hidden" id="zipSelectWrap">
-            <label class="flabel" for="stlSelect">Model z ZIP — który ciąć?</label>
-            <select id="stlSelect"></select>
+          <div class="hidden" id="zipSelectWrap">
+            <label class="flabel">W ZIP-ie jest kilka modeli — jak ciąć?</label>
+            <div class="seg seg2" id="zipModeSeg">
+              <button type="button" data-val="single">Pojedynczy model</button>
+              <button type="button" data-val="all">Wszystkie na stole</button>
+            </div>
+            <div id="zipSingleWrap" class="zipSub">
+              <label class="flabel" for="stlSelect">Który model ciąć?</label>
+              <select id="stlSelect"></select>
+            </div>
+            <div id="zipAllWrap" class="hidden zipSub">
+              <label class="flabel">Modele do wspólnego wydruku na jednym stole:</label>
+              <div class="zipChecklist" id="zipChecklist"></div>
+              <p class="small-note left" id="zipLayoutInfo">Rozpakowuję modele i układam je na stole 320 × 320 mm…</p>
+            </div>
           </div>
         </div>
       </div>

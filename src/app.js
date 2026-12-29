@@ -56,6 +56,10 @@
     resultStats: null,
     downloadMode: 'download',
     slicing: false,
+    zipMode: 'single',     // 'single' | 'all' (wszystkie na stole)
+    zipPack: null,
+    zipBaseName: '',
+    packedCount: 0,
     tab: 'model',
     view: { az: 0.75, el: 0.55 }
   };
@@ -106,6 +110,13 @@
     return PRESETS[S.preset] ? PRESETS[S.preset].label : 'Własny';
   }
   function patternLabel() { return S.infillPattern === 'gyroid' ? 'gyroid' : 'linie 45°'; }
+  function packedDoesNotFit() {
+    return state.zipMode === 'all' && !!state.zipPack && !state.zipPack.fits;
+  }
+  function packedRotatedCount() {
+    if (!state.zipPack) return 0;
+    return state.zipPack.placements.filter(function (pl) { return pl.rotated; }).length;
+  }
 
   /* ---------- zakładki ---------- */
   function switchTab(name) {
@@ -158,6 +169,11 @@
         title.textContent = 'Brak modelu';
         sub.textContent = 'Najpierw wgraj STL / ZIP';
         btn.textContent = 'Wróć do modelu';
+      } else if (packedDoesNotFit()) {
+        title.textContent = 'Nie mieści się na stole';
+        sub.textContent = 'Zmniejsz skalę lub odznacz model (zakładka Model)';
+        btn.textContent = 'Za duży układ';
+        btn.disabled = true;
       } else if (state.resultBlob && state.resultStats) {
         title.textContent = 'G-code gotowy · ' + NeptuneSlicer.formatTime(state.resultStats.printTimeSec);
         sub.textContent = state.resultStats.layers + ' warstw · ' + state.resultStats.filamentGrams.toFixed(1) + ' g PETG';
@@ -178,12 +194,14 @@
       b.disabled = true; b.innerHTML = '⏳&nbsp; Tnij model…';
     } else if (!state.model) {
       b.disabled = true; b.innerHTML = '✂&nbsp; Tnij model';
+    } else if (packedDoesNotFit()) {
+      b.disabled = true; b.innerHTML = '✂&nbsp; Nie mieści się na stole';
     } else {
       b.disabled = false; b.innerHTML = '✂&nbsp; Tnij model';
     }
     var chip = $('sliceStateChip');
     if (chip) {
-      chip.textContent = state.slicing ? 'cięcie…' : (state.resultBlob ? 'gotowe ✓' : (state.model ? 'gotowy' : 'oczekuje'));
+      chip.textContent = state.slicing ? 'cięcie…' : (packedDoesNotFit() ? 'za duży układ' : (state.resultBlob ? 'gotowe ✓' : (state.model ? 'gotowy' : 'oczekuje')));
     }
   }
 
@@ -364,6 +382,12 @@
   }
 
   function clearModelUI() {
+    state.zipMode = 'single';
+    state.zipPack = null;
+    state.packedCount = 0;
+    document.querySelectorAll('#zipModeSeg button').forEach(function (btn) {
+      btn.classList.toggle('is-active', btn.getAttribute('data-val') === 'single');
+    });
     state.model = null;
     state.bbox = null;
     state.zipCandidates = [];
@@ -530,8 +554,18 @@
       candidates[k].size = d && d.uncompressedSize ? d.uncompressedSize : 0;
     }
     candidates.sort(function (a, b) { return b.size - a.size; });
+    candidates.forEach(function (c) {
+      c.included = true;
+      c.parsed = null;
+      c.bbox = null;
+      c.parseError = null;
+    });
     state.zipCandidates = candidates;
     state.baseName = sanitizeBaseName(file.name);
+    state.zipBaseName = sanitizeBaseName(file.name);
+    state.zipMode = 'single';
+    state.zipPack = null;
+    state.packedCount = 0;
 
     var sel = $('stlSelect');
     sel.innerHTML = '';
@@ -544,12 +578,38 @@
     if (candidates.length > 1) {
       $('zipSelectWrap').classList.remove('hidden');
       $('fileMeta').innerHTML = 'Rozmiar: ' + formatBytes(file.size) + ' • Wykryto: ' + detectLabel('zip') +
-        '<br>Największy model zostanie pocięty jako pierwszy — możesz wybrać inny z listy.';
+        '<br>Wybierz powyżej: jeden model albo wszystkie rozłożone na stole.';
     } else {
       $('fileMeta').innerHTML = 'Rozmiar: ' + formatBytes(file.size) + ' • Wykryto: ' + detectLabel('zip') +
         '<br>W środku: <b>' + escapeHtml(candidates[0].name) + '</b>';
     }
-    await loadZipCandidate(0);
+    buildZipChecklist();
+    await setZipMode('single');
+  }
+
+  async function parseCandidate(cand) {
+    var buf = await cand.entry.async('arraybuffer');
+    if (cand.kind === '3mf') {
+      var xml = new TextDecoder('utf-8').decode(buf);
+      return NeptuneSlicer.parse3MF(xml);
+    }
+    return NeptuneSlicer.parseSTL(buf);
+  }
+
+  async function ensureCandidateParsed(cand) {
+    if (cand.parsed) return true;
+    try {
+      cand.parsed = await parseCandidate(cand);
+      cand.bbox = NeptuneSlicer.computeBBox(cand.parsed.triangles);
+      cand.parseError = null;
+      return true;
+    } catch (err) {
+      console.error(err);
+      cand.parsed = null;
+      cand.parseError = err.message || String(err);
+      cand.included = false;
+      return false;
+    }
   }
 
   async function loadZipCandidate(index) {
@@ -557,23 +617,148 @@
     if (!cand) return;
     hideErrors();
     try {
-      var buf = await cand.entry.async('arraybuffer');
-      var parsed;
-      if (cand.kind === '3mf') {
-        var xml = new TextDecoder('utf-8').decode(buf);
-        parsed = NeptuneSlicer.parse3MF(xml);
-      } else {
-        parsed = NeptuneSlicer.parseSTL(buf);
-      }
-      setupModel(parsed, cand.name);
+      var parsed = await ensureCandidateParsed(cand);
+      if (!parsed) throw new Error(cand.parseError || 'nieznany błąd');
+      setupModel(cand.parsed, cand.name);
     } catch (err) {
       console.error(err);
       showError('<b>Nie udało się otworzyć pliku z ZIP-a.</b><br>' + escapeHtml(err.message || String(err)));
     }
   }
 
+  function candMetaText(cand) {
+    if (cand.bbox) {
+      return numPL(cand.bbox.sizeX, 0) + ' × ' + numPL(cand.bbox.sizeY, 0) + ' × ' + numPL(cand.bbox.sizeZ, 0) +
+        ' mm · ' + formatBytes(cand.size || 0);
+    }
+    if (cand.parseError) return 'nie udało się otworzyć tego pliku';
+    return formatBytes(cand.size || 0);
+  }
+
+  function buildZipChecklist() {
+    var box = $('zipChecklist');
+    if (!box) return;
+    box.innerHTML = '';
+    state.zipCandidates.forEach(function (cand) {
+      var row = document.createElement('label');
+      row.className = 'zipCheckRow' + (cand.included && !cand.parseError ? '' : ' is-off');
+      var input = document.createElement('input');
+      input.type = 'checkbox';
+      input.checked = !!cand.included && !cand.parseError;
+      input.disabled = !!cand.parseError;
+      var txt = document.createElement('span');
+      var nameEl = document.createElement('span');
+      nameEl.className = 'zc-name';
+      nameEl.textContent = cand.name;
+      var metaEl = document.createElement('span');
+      metaEl.className = 'zc-meta';
+      metaEl.textContent = candMetaText(cand);
+      txt.appendChild(nameEl);
+      txt.appendChild(metaEl);
+      row.appendChild(input);
+      row.appendChild(txt);
+      input.addEventListener('change', async function () {
+        cand.included = this.checked;
+        row.classList.toggle('is-off', !this.checked);
+        if (this.checked) {
+          var ok = await ensureCandidateParsed(cand);
+          if (!ok) {
+            this.checked = false;
+            cand.included = false;
+            row.classList.toggle('is-off', true);
+            metaEl.textContent = candMetaText(cand);
+            showError('<b>Nie udało się otworzyć:</b> ' + escapeHtml(cand.name) + '<br>' + escapeHtml(cand.parseError || ''));
+            return;
+          }
+          metaEl.textContent = candMetaText(cand);
+        }
+        rebuildPacked();
+      });
+      box.appendChild(row);
+    });
+  }
+
+  function rebuildPacked() {
+    if (state.zipMode !== 'all') return;
+    var included = state.zipCandidates.filter(function (c) { return c.included && c.parsed; });
+    var info = $('zipLayoutInfo');
+    if (!included.length) {
+      state.model = null;
+      state.bbox = null;
+      state.zipPack = null;
+      state.packedCount = 0;
+      canvas.classList.add('hidden');
+      $('previewEmpty').classList.remove('hidden');
+      $('viewBtns').classList.add('hidden');
+      $('previewHint').classList.add('hidden');
+      $('modelStatsCard').classList.add('hidden');
+      $('modelWarn').classList.add('hidden');
+      $('previewChip').textContent = 'brak modelu';
+      if (info) info.textContent = 'Nie wybrano żadnego modelu — zaznacz co najmniej jeden.';
+      syncSliceButton();
+      refreshCTA();
+      refreshSummaries();
+      return;
+    }
+    var sc = currentScale();
+    var sizes = included.map(function (c) {
+      return { x: c.bbox.sizeX * sc, y: c.bbox.sizeY * sc, z: c.bbox.sizeZ * sc };
+    });
+    var pack = NeptuneSlicer.packModelsOnBed(sizes, { margin: 4, gap: 6 });
+    state.zipPack = pack;
+    state.packedCount = included.length;
+    var merged = NeptuneSlicer.buildPackedTriangles(
+      included.map(function (c) { return c.parsed; }), pack.placements, sc);
+    var packedParsed = {
+      triangles: merged,
+      triangleCount: Math.floor(merged.length / 9),
+      format: 'zip x' + included.length
+    };
+    setupModel(packedParsed, (state.zipBaseName || 'model') + '-wszystkie.stl');
+    var rot = packedRotatedCount();
+    if (info) {
+      info.textContent = pack.fits
+        ? 'Układ na stole: ' + numPL(pack.usedWidth, 0) + ' × ' + numPL(pack.usedHeight, 0) +
+          ' mm · ' + included.length + ' modeli' + (rot ? ' · ' + rot + ' obrócony o 90°' : '') +
+          '. Każdy model siedzi podstawą na stole.'
+        : '⚠ Te modele nie mieszczą się razem na stole 320 × 320 mm — zmniejsz skalę (Ustawienia) albo odznacz któryś model.';
+    }
+    refreshCTA();
+    refreshSummaries();
+  }
+
+  async function setZipMode(mode) {
+    state.zipMode = mode;
+    document.querySelectorAll('#zipModeSeg button').forEach(function (btn) {
+      btn.classList.toggle('is-active', btn.getAttribute('data-val') === mode);
+    });
+    var sw = $('zipSingleWrap'), aw = $('zipAllWrap');
+    if (sw) sw.classList.toggle('hidden', mode !== 'single');
+    if (aw) aw.classList.toggle('hidden', mode !== 'all');
+    if (mode === 'single') {
+      var sel = $('stlSelect');
+      await loadZipCandidate(parseInt(sel && sel.value, 10) || 0);
+    } else {
+      hideErrors();
+      resetResult();
+      var info = $('zipLayoutInfo');
+      if (info) info.textContent = 'Rozpakowuję wybrane modele…';
+      for (var i = 0; i < state.zipCandidates.length; i++) {
+        var cand = state.zipCandidates[i];
+        if (cand.included) await ensureCandidateParsed(cand);
+      }
+      buildZipChecklist();
+      rebuildPacked();
+    }
+    refreshCTA();
+    refreshSummaries();
+  }
+
   $('stlSelect').addEventListener('change', function () {
     loadZipCandidate(parseInt(this.value, 10) || 0);
+  });
+  document.querySelectorAll('#zipModeSeg button').forEach(function (btn) {
+    btn.addEventListener('click', function () { setZipMode(btn.getAttribute('data-val')); });
   });
 
   /* ---------- wybór plików: główny input BEZ accept (iOS!) ---------- */
@@ -654,6 +839,7 @@
   function refreshSegs() {
     document.querySelectorAll('.seg').forEach(function (group) {
       var setting = group.getAttribute('data-setting');
+      if (!setting) return;
       group.querySelectorAll('button').forEach(function (btn) {
         btn.classList.toggle('is-active', segValueEquals(setting, btn.getAttribute('data-val')));
       });
@@ -697,7 +883,7 @@
     card.addEventListener('click', function () { applyPreset(card.getAttribute('data-preset')); });
   });
 
-  document.querySelectorAll('.seg').forEach(function (group) {
+  document.querySelectorAll('.seg[data-setting]').forEach(function (group) {
     var setting = group.getAttribute('data-setting');
     group.querySelectorAll('button').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -721,12 +907,18 @@
     });
   });
 
+  var scaleRepackTimer = null;
   $('scale').addEventListener('input', function () {
     var v = parseFloat(this.value);
     S.scale = isFinite(v) ? v : 100;
     saveSettings();
     if (state.resultBlob && !state.slicing) resetResult();
-    updateModelInfo();
+    if (state.zipMode === 'all') {
+      if (scaleRepackTimer) clearTimeout(scaleRepackTimer);
+      scaleRepackTimer = setTimeout(function () { rebuildPacked(); }, 300);
+    } else {
+      updateModelInfo();
+    }
     refreshSummaries();
   });
 
@@ -767,7 +959,9 @@
 
     var rows = [
       ['Profil', presetLabel()],
-      ['Model', state.model ? state.baseName : '— brak —'],
+      ['Model', !state.model ? '— brak —' : (state.zipMode === 'all'
+        ? state.zipBaseName + ' (ZIP ×' + state.packedCount + ' na stole)'
+        : state.baseName)],
       ['Warstwa / ścianki', numPL(S.layerHeight) + ' mm · ' + S.walls],
       ['Wypełnienie', S.infill + '% · ' + patternLabel()],
       ['Skóry góra / dół', S.topLayers + ' / ' + S.bottomLayers + ' warstw'],
@@ -790,7 +984,14 @@
     } else {
       var d = modelDimsScaled();
       items.push({ cls: 'ok', ico: '✓', txt: '<b>Model wczytany:</b> ' + escapeHtml(state.baseName) + ' · ' + numPL(d.x, 1) + ' × ' + numPL(d.y, 1) + ' × ' + numPL(d.z, 1) + ' mm' });
-      if (fitsBed(d)) {
+      if (state.zipMode === 'all' && state.zipPack) {
+        if (state.zipPack.fits) {
+          items.push({ cls: 'ok', ico: '✓', txt: 'Wszystkie modele (×' + state.packedCount + ') mieszczą się na stole — układ ' +
+            numPL(state.zipPack.usedWidth, 0) + ' × ' + numPL(state.zipPack.usedHeight, 0) + ' mm.' });
+        } else {
+          items.push({ cls: 'err', ico: '×', txt: '<b>Modele nie mieszczą się razem na stole</b> — zmniejsz skalę albo odznacz któryś model w zakładce Model.' });
+        }
+      } else if (fitsBed(d)) {
         items.push({ cls: 'ok', ico: '✓', txt: 'Mieści się na stole 320 × 320 mm (wys. maks. 385 mm).' });
       } else {
         items.push({ cls: 'err', ico: '×', txt: '<b>Za duży na stół</b> — zmniejsz skalę w Ustawieniach.' });
@@ -826,6 +1027,11 @@
   /* ---------- cięcie ---------- */
   async function doSlice() {
     if (!state.model || state.slicing) return;
+    if (packedDoesNotFit()) {
+      switchTab('model');
+      showError('<b>Modele nie mieszczą się razem na stole.</b><br>Zmniejsz skalę w Ustawieniach albo odznacz któryś model z listy przy ZIP-ie.');
+      return;
+    }
     hideErrors();
     resetResult();
     state.slicing = true;
@@ -852,7 +1058,7 @@
         pressureAdvance: parseFloat(S.pressureAdvance || 0),
         brimWidth: parseFloat(S.brimWidth || 0),
         seam: 'rear',
-        scale: currentScale(),
+        scale: (state.zipMode === 'all' ? 1 : currentScale()),
         supports: S_TOGGLES.supports,
         supportAngle: parseInt(S.supportAngle, 10),
         center: S_TOGGLES.center,

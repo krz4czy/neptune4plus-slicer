@@ -1854,6 +1854,101 @@
     };
   }
 
+
+  /* --- Kilka modeli na jednym stole (ZIP: "wszystkie na stole") ---
+     Zachłanne pakowanie półkowe (shelf packing) na stole bedX x bedY:
+     modele układane od największego pola powierzchni, w wierszach
+     (półkach), z opcjonalnym obrotem o 90 stopni, gdy pasuje lepiej.
+     Zwraca placements [{x,y,w,h,rotated}] w stole (min. róg, mm, po skali),
+     w oryginalnej kolejności elementów wejściowych. */
+  function packModelsOnBed(sizes, options) {
+    var opts = Object.assign({ bedX: 320, bedY: 320, margin: 4, gap: 6 }, options || {});
+    var innerW = opts.bedX - 2 * opts.margin;
+    var innerH = opts.bedY - 2 * opts.margin;
+    function orientations(sz) {
+      if (Math.abs(sz.x - sz.y) < 1e-9) return [{ w: sz.x, h: sz.y, rot: false }];
+      return [
+        { w: sz.x, h: sz.y, rot: false },
+        { w: sz.y, h: sz.x, rot: true }
+      ];
+    }
+    function byShelf(order) {
+      var placements = new Array(sizes.length);
+      var x = 0, y = 0, rowH = 0, usedW = 0, fits = true, inRow = false;
+      order.forEach(function (idx) {
+        var ors = orientations(sizes[idx]).filter(function (o) { return o.w <= innerW + 1e-9; });
+        if (!ors.length) {
+          var o0 = orientations(sizes[idx])[0];
+          fits = false;
+          placements[idx] = { x: opts.margin, y: opts.margin + y, w: o0.w, h: o0.h, rotated: o0.rot };
+          usedW = Math.max(usedW, o0.w);
+          return;
+        }
+        function pickShortest(list) {
+          var best = list[0];
+          list.forEach(function (o) {
+            if (o.h < best.h - 1e-9 || (Math.abs(o.h - best.h) <= 1e-9 && o.w < best.w)) best = o;
+          });
+          return best;
+        }
+        var choice = null;
+        if (inRow) {
+          var fitting = ors.filter(function (o) { return x + o.w <= innerW + 1e-9; });
+          if (fitting.length) choice = pickShortest(fitting);
+        }
+        if (!choice) {
+          if (inRow) { y += rowH + opts.gap; x = 0; rowH = 0; inRow = false; }
+          choice = pickShortest(ors);
+        }
+        placements[idx] = {
+          x: opts.margin + x, y: opts.margin + y,
+          w: choice.w, h: choice.h, rotated: choice.rot
+        };
+        x += choice.w + opts.gap;
+        rowH = Math.max(rowH, choice.h);
+        inRow = true;
+        usedW = Math.max(usedW, placements[idx].x - opts.margin + choice.w);
+      });
+      var usedH = inRow ? y + rowH : 0;
+      if (usedH > innerH + 1e-9) fits = false;
+      return { fits: fits, placements: placements, usedWidth: usedW, usedHeight: usedH, bedX: opts.bedX, bedY: opts.bedY };
+    }
+    var order = sizes.map(function (_, i) { return i; });
+    order.sort(function (a, b) { return sizes[b].x * sizes[b].y - sizes[a].x * sizes[a].y; });
+    return byShelf(order);
+  }
+
+  /* Scalanie kilku osobnych modeli w jedną siatkę rozłożoną na stole.
+     parts: [{triangles}] (bbox liczony wewnątrz), alignments z packModelsOnBed.
+     Każdy model jest najpierw sprowadzany dominimum (minX/minY/minZ -> 0),
+     opcjonalnie obracany o 90 stopni, skalowany i przesuwany na swoją pozycję.
+     Obrót o +90 stopni wokół Z jest rotacją właściwą (orientacja trójkątów bez zmian). */
+  function buildPackedTriangles(parts, placements, scale) {
+    var s = (scale == null) ? 1 : scale;
+    var total = 0;
+    parts.forEach(function (part) { total += part.triangles.length; });
+    var out = new Float32Array(total);
+    var off = 0;
+    parts.forEach(function (part, pi) {
+      var bb = computeBBox(part.triangles);
+      var pl = placements[pi];
+      var tris = part.triangles;
+      var w0 = bb.sizeX * s;
+      for (var i = 0; i < tris.length; i += 3) {
+        var lx = (tris[i] - bb.minX) * s;
+        var ly = (tris[i + 1] - bb.minY) * s;
+        var lz = (tris[i + 2] - bb.minZ) * s;
+        var rx, ry;
+        if (pl.rotated) { rx = ly; ry = w0 - lx; }
+        else { rx = lx; ry = ly; }
+        out[off++] = rx + pl.x;
+        out[off++] = ry + pl.y;
+        out[off++] = lz;
+      }
+    });
+    return out;
+  }
+
   global.NeptuneSlicer = {
     detectFileType: detectFileType,
     parseSTL: parseSTL,
@@ -1865,6 +1960,8 @@
     generateInfill: generateInfill,
     formatDurationMeta: formatDurationMeta,
     sliceModel: sliceModel,
+    packModelsOnBed: packModelsOnBed,
+    buildPackedTriangles: buildPackedTriangles,
     formatTime: formatTime,
     FILAMENT_AREA: FILAMENT_AREA
   };
