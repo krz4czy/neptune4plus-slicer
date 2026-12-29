@@ -220,10 +220,175 @@
 
   /* ---------- podgląd 3D (cieniowana siatka, obracanie palcem) ---------- */
   var canvas = $('previewCanvas');
-  var ctx = canvas.getContext('2d');
+  var gl = null, glReady = false, glProg = null, glU = {}, glBufPos = null, glBufNorm = null, glBufLine = null;
+  var glVertCount = 0, glLineCount = 0;
+  var ctx = null;
+  (function initGL() {
+    try {
+      gl = canvas.getContext('webgl', { antialias: true, alpha: true }) ||
+           canvas.getContext('experimental-webgl', { antialias: true, alpha: true });
+    } catch (e) { gl = null; }
+    if (!gl) { ctx = canvas.getContext('2d'); return; } // fallback 2D (rzadki: starsze przeglądarki bez WebGL)
+    var vsSrc = 'attribute vec3 aPos; attribute vec3 aNorm;' +
+      'uniform mat4 uMVP; uniform mat3 uNMat; varying vec3 vN;' +
+      'void main(){ gl_Position = uMVP * vec4(aPos, 1.0); vN = uNMat * aNorm; }';
+    var fsSrc = 'precision mediump float; varying vec3 vN;' +
+      'uniform vec3 uColor; uniform float uFlat; uniform float uAlpha;' +
+      'void main(){ vec3 base = uColor;' +
+      ' if (uFlat < 0.5) { vec3 n = normalize(vN); vec3 L = normalize(vec3(-0.45, 0.75, 0.85));' +
+      ' float d = max(dot(n, L), 0.0); float rim = pow(1.0 - abs(n.z), 2.0) * 0.10;' +
+      ' base = base * (0.34 + 0.72 * d) + rim; }' +
+      ' gl_FragColor = vec4(base, uAlpha); }';
+    function sh(type, src) {
+      var o = gl.createShader(type);
+      gl.shaderSource(o, src); gl.compileShader(o);
+      return o;
+    }
+    var prog = gl.createProgram();
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, vsSrc));
+    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fsSrc));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { gl = null; ctx = canvas.getContext('2d'); return; }
+    glProg = prog;
+    glU = {
+      mvp: gl.getUniformLocation(prog, 'uMVP'), nmat: gl.getUniformLocation(prog, 'uNMat'),
+      color: gl.getUniformLocation(prog, 'uColor'), flat: gl.getUniformLocation(prog, 'uFlat'),
+      alpha: gl.getUniformLocation(prog, 'uAlpha'),
+      pos: gl.getAttribLocation(prog, 'aPos'), norm: gl.getAttribLocation(prog, 'aNorm')
+    };
+    glReady = true;
+  })();
+
+  function uploadModelToGPU() {
+    if (!glReady || !state.model) return;
+    var tris = state.model.triangles;
+    var n = Math.floor(tris.length / 9);
+    var normals = new Float32Array(tris.length);
+    for (var i = 0; i < n; i++) {
+      var o = i * 9;
+      var ux = tris[o + 3] - tris[o], uy = tris[o + 4] - tris[o + 1], uz = tris[o + 5] - tris[o + 2];
+      var vx = tris[o + 6] - tris[o], vy = tris[o + 7] - tris[o + 1], vz = tris[o + 8] - tris[o + 2];
+      var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      var l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+      nx /= l; ny /= l; nz /= l;
+      for (var k = 0; k < 3; k++) {
+        normals[o + k * 3] = nx; normals[o + k * 3 + 1] = ny; normals[o + k * 3 + 2] = nz;
+      }
+    }
+    if (glBufPos) gl.deleteBuffer(glBufPos);
+    if (glBufNorm) gl.deleteBuffer(glBufNorm);
+    glBufPos = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, glBufPos);
+    gl.bufferData(gl.ARRAY_BUFFER, tris, gl.STATIC_DRAW);
+    glBufNorm = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, glBufNorm);
+    gl.bufferData(gl.ARRAY_BUFFER, normals, gl.STATIC_DRAW);
+    glVertCount = n * 3;
+    // linie stołu (ramka + rzadka siatka) w układzie modelu
+    var b = state.bbox;
+    var cx0 = (b.minX + b.maxX) / 2, cy0 = (b.minY + b.maxY) / 2;
+    var half = Math.max(b.sizeX, b.sizeY) * 0.62 + 4;
+    var z0 = b.minZ;
+    var pts = [];
+    function seg2(ax, ay, bx2, by2) { pts.push(ax, ay, z0, bx2, by2, z0); }
+    seg2(cx0 - half, cy0 - half, cx0 + half, cy0 - half);
+    seg2(cx0 + half, cy0 - half, cx0 + half, cy0 + half);
+    seg2(cx0 + half, cy0 + half, cx0 - half, cy0 + half);
+    seg2(cx0 - half, cy0 + half, cx0 - half, cy0 - half);
+    for (var gI = 1; gI < 4; gI++) {
+      var f0 = gI / 4;
+      seg2(cx0 - half + 2 * half * f0, cy0 - half, cx0 - half + 2 * half * f0, cy0 + half);
+      seg2(cx0 - half, cy0 - half + 2 * half * f0, cx0 + half, cy0 - half + 2 * half * f0);
+    }
+    var lineArr = new Float32Array(pts);
+    var lineNorm = new Float32Array(pts.length);
+    for (var li = 0; li < lineNorm.length; li += 3) lineNorm[li + 2] = 1;
+    if (glBufLine) { if (glBufLine.pos) gl.deleteBuffer(glBufLine.pos); if (glBufLine.norm) gl.deleteBuffer(glBufLine.norm); }
+    glBufLine = { pos: gl.createBuffer(), norm: gl.createBuffer() };
+    gl.bindBuffer(gl.ARRAY_BUFFER, glBufLine.pos); gl.bufferData(gl.ARRAY_BUFFER, lineArr, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, glBufLine.norm); gl.bufferData(gl.ARRAY_BUFFER, lineNorm, gl.STATIC_DRAW);
+    glLineCount = lineArr.length / 3;
+  }
+
+  function mat4Ortho(l, r, bo, t, n, f) {
+    return new Float32Array([
+      2 / (r - l), 0, 0, 0,
+      0, 2 / (t - bo), 0, 0,
+      0, 0, -2 / (f - n), 0,
+      -(r + l) / (r - l), -(t + bo) / (t - bo), -(f + n) / (f - n), 1
+    ]);
+  }
+  function mat4Mul(a, b) { // a * b, kolumnowo (WebGL)
+    var o = new Float32Array(16);
+    for (var c = 0; c < 4; c++) for (var r = 0; r < 4; r++) {
+      var v = 0;
+      for (var k = 0; k < 4; k++) v += a[k * 4 + r] * b[c * 4 + k];
+      o[c * 4 + r] = v;
+    }
+    return o;
+  }
+
+  function drawPreviewGL() {
+    var b = state.bbox;
+    if (!glBufPos) uploadModelToGPU();
+    if (!glBufPos) return;
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    var W = canvas.clientWidth || 320, H = canvas.clientHeight || 300;
+    var pw = Math.round(W * dpr), ph = Math.round(H * dpr);
+    if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
+    gl.viewport(0, 0, pw, ph);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.useProgram(glProg);
+    var az = state.view.az, el = state.view.el;
+    var cosAz = Math.cos(az), sinAz = Math.sin(az), cosEl = Math.cos(el), sinEl = Math.sin(el);
+    // osie widoku (wiersze macierzy rotacji)
+    var X = [cosAz, -sinAz, 0];
+    var Y = [sinAz * sinEl, cosAz * sinEl, cosEl];
+    var Z = [-sinAz * cosEl, -cosAz * cosEl, sinEl];
+    var cx = (b.minX + b.maxX) / 2, cy = (b.minY + b.maxY) / 2, cz = (b.minZ + b.maxZ) / 2;
+    var diag = Math.sqrt(b.sizeX * b.sizeX + b.sizeY * b.sizeY + b.sizeZ * b.sizeZ) || 1;
+    var aspect = W / H;
+    var fitH = diag * 0.60, fitW = fitH * aspect;
+    if (fitW < diag * 0.60) { fitW = diag * 0.60; fitH = fitW / aspect; }
+    var s = 1;
+    var M = new Float32Array(16);
+    M[0] = X[0] * s; M[4] = X[1] * s; M[8] = X[2] * s;
+    M[1] = Y[0] * s; M[5] = Y[1] * s; M[9] = Y[2] * s;
+    M[2] = Z[0] * s; M[6] = Z[1] * s; M[10] = Z[2] * s;
+    M[12] = -(X[0] * cx + X[1] * cy + X[2] * cz) * s;
+    M[13] = -(Y[0] * cx + Y[1] * cy + Y[2] * cz) * s;
+    M[14] = -(Z[0] * cx + Z[1] * cy + Z[2] * cz) * s;
+    M[15] = 1;
+    var mvp = mat4Mul(mat4Ortho(-fitW, fitW, -fitH, fitH, -diag * 2, diag * 2), M);
+    gl.uniformMatrix4fv(glU.mvp, false, mvp);
+    var nmat = new Float32Array([X[0], Y[0], Z[0], X[1], Y[1], Z[1], X[2], Y[2], Z[2]]);
+    gl.uniformMatrix3fv(glU.nmat, false, nmat);
+    // bryła (pełna siatka, bez próbkowania — GPU)
+    gl.uniform3f(glU.color, 0.50, 0.60, 0.78);
+    gl.uniform1f(glU.flat, 0); gl.uniform1f(glU.alpha, 1);
+    gl.bindBuffer(gl.ARRAY_BUFFER, glBufPos);
+    gl.enableVertexAttribArray(glU.pos); gl.vertexAttribPointer(glU.pos, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, glBufNorm);
+    gl.enableVertexAttribArray(glU.norm); gl.vertexAttribPointer(glU.norm, 3, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, glVertCount);
+    // siatka stołu (linie, półprzezroczyste)
+    if (glBufLine) {
+      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.uniform3f(glU.color, 1.0, 0.48, 0.10);
+      gl.uniform1f(glU.flat, 1); gl.uniform1f(glU.alpha, 0.55);
+      gl.bindBuffer(gl.ARRAY_BUFFER, glBufLine.pos);
+      gl.vertexAttribPointer(glU.pos, 3, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, glBufLine.norm);
+      gl.vertexAttribPointer(glU.norm, 3, gl.FLOAT, false, 0, 0);
+      gl.drawArrays(gl.LINES, 0, glLineCount);
+      gl.disable(gl.BLEND);
+    }
+  }
 
   function drawPreview() {
     if (!state.model) return;
+    if (glReady) { drawPreviewGL(); return; }
+    if (!ctx) return;
     var tris = state.model.triangles;
     var b = state.bbox;
     var dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -292,10 +457,17 @@
       var fc = faces[j];
       var t = 0.22 + 0.78 * fc.i;
       var r = Math.round(58 + (196 - 58) * t), gg = Math.round(72 + (210 - 72) * t), bb = Math.round(96 + (232 - 96) * t);
-      ctx.fillStyle = 'rgb(' + r + ',' + gg + ',' + bb + ')';
       ctx.beginPath();
       ctx.moveTo(fc.p[0][0], fc.p[0][1]); ctx.lineTo(fc.p[1][0], fc.p[1][1]); ctx.lineTo(fc.p[2][0], fc.p[2][1]);
-      ctx.closePath(); ctx.fill();
+      ctx.closePath();
+      if (stride === 1) {
+        ctx.fillStyle = 'rgb(' + r + ',' + gg + ',' + bb + ')';
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = 'rgba(150,170,205,0.30)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
       if (edge) {
         ctx.strokeStyle = 'rgba(10,14,22,0.16)';
         ctx.lineWidth = 0.6;
@@ -375,8 +547,11 @@
     $('viewBtns').classList.remove('hidden');
     $('previewHint').classList.remove('hidden');
     $('modelStatsCard').classList.remove('hidden');
-    $('previewChip').textContent = parsed.triangleCount.toLocaleString('pl-PL') + ' trójkątów';
+    var chipSc = (state.zipMode === 'all') ? 1 : currentScale();
+    $('previewChip').textContent = Math.round(state.bbox.sizeX * chipSc) + ' × ' +
+      Math.round(state.bbox.sizeY * chipSc) + ' × ' + Math.round(state.bbox.sizeZ * chipSc) + ' mm';
     updateModelInfo();
+    uploadModelToGPU();
     requestAnimationFrame(drawPreview);
     syncSliceButton();
   }
