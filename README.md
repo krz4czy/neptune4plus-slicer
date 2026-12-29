@@ -19,7 +19,8 @@ wysyłane na serwer. Strona jest statyczna i hostowana na **GitHub Pages**.
 - 🗜️ **ZIP i 3MF** — po wrzuceniu archiwum aplikacja sama je rozpakowuje i pokazuje listę
   modeli w środku (domyślnie tnie największy). Obsługuje też STL o dziwnej nazwie *wewnątrz* ZIP-a.
 - 🎛️ **Profil PETG** — dysza 242°C, stół 80°C, pierwsza warstwa wolniej, wentylator od 3. warstwy,
-  retrakcja + Z-hop dla direct-drive, linia czyszcząca i skirt. Presety: Standard / Mocny / Szybki / Dokładny.
+  retrakcja + Z-hop dla direct-drive, linia czyszcząca i skirt. Presety: **Referencja** (domyślny — wygląd ze zdjęcia: 0,16 mm, 4 ścianki, 246°C, ścianka zewn. 35 mm/s, gęste błyszczące ścianki i pełne skóry) / Standard / Mocny / Szybki / Dokładny.
+- 🧭 **Interfejs PRO** — zakładki Model / Ustawienia / Eksport ze stałym przyciskiem akcji na dole, cieniowany podgląd 3D (Iso/Przód/Góra/Bok, obrót palcem), karty profili, kontrola przedstartowa (preflight: stół, skóry, temperatury, prędkość ścianki) i zapamiętywanie ustawień w przeglądarce.
 - ✂️ **Własny slicer w JS** — warstwy, ścianki (3D offset), infill **gyroid** (domyślnie, prawdziwa
   powierzchnia TPMS cięta warstwa po warstwie) albo klasyczne linie 45°/−45°,
   warstwy dolne/górne solid, szacunek zużycia filamentu i czasu druku.
@@ -106,13 +107,13 @@ Struktura:
 
 | Parametr | Domyślnie | Uwagi |
 |---|---|---|
-| Wysokość warstwy | 0,20 mm | 0,12 = detalicznie, 0,28 = szybko |
-| Ścianki | 3 | ile obwiedni; wpływa na wytrzymałość |
-| Wypełnienie | 15% | dół i góra modelu zawsze pełne (3 warstwy) |
-| Wzór wypełnienia | gyroid | gyroid (falujące 3D) albo proste linie 45°/−45° |
-| Dysza | 242°C | PETG: 230–255°C (zależy od producenta filamentu) |
+| Wysokość warstwy | 0,16 mm (profil Referencja) | 0,12 = detalicznie, 0,28 = szybko |
+| Ścianki | 4 | ile obwiedni; wpływa na wytrzymałość i gładkość ścianek |
+| Wypełnienie | 20% | linie 45° domyślnie; dół i góra modelu zawsze pełne (skóry 4/4 w Referencji) |
+| Wzór wypełnienia | linie 45°/−45° | szybsze i wytrzymałe do części; gyroid (falujące 3D) dostępny w profilach Mocny/Dokładny |
+| Dysza | 246°C (Referencja) | PETG: 242–250°C typowo; błyszczące ścianki ze zdjęcia wymagają pełnego stopienia w dyszy |
 | Stół | 80°C | PETG: 70–90°C |
-| Prędkość druku (wypełnienie) | 80 mm/s | suwak do 100 mm/s, limit przepływu 10 mm³/s; osobno w trybie PRO: ścianka zewn. 45, wewn. 65, warstwy solidne 60 mm/s; 1. warstwa 30 mm/s, dojazdy 250 mm/s; estymata czasu uwzględnia przyspieszenia i zwalnianie na zakrętach |
+| Prędkość druku (wypełnienie) | 80 mm/s | suwak do 100 mm/s, limit przepływu 10 mm³/s; osobno w trybie PRO: ścianka zewn. 35, wewn. 55, warstwy solidne 50 mm/s (profil Referencja); 1. warstwa 30 mm/s, dojazdy 250 mm/s; estymata czasu uwzględnia przyspieszenia i zwalnianie na zakrętach |
 | Warstwy górne/dolne (solid) | 3 / 3 | osobno konfigurowalne; płaskie powierzchnie w środku modelu też dostają pełne warstwy |
 | Szew | z tyłu modelu | chowany na tylnej krawędzi obrysu zewnętrznego |
 | Pressure advance | 0,045 mm | `SET_PRESSURE_ADVANCE` w kodzie startowym (PETG direct-drive) |

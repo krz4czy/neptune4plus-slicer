@@ -1,19 +1,62 @@
-/* Neptune Slicer — UI (iPhone-first). Logika cięcia: slicer.js (NeptuneSlicer). */
+/* Neptune Slicer PRO — UI (iPhone-first).
+   Logika cięcia: slicer.js (NeptuneSlicer).
+   Nowy interfejs: zakładki Model / Ustawienia / Eksport, karty profili,
+   segmented controls, przełączniki, kontrola preflight, stały pasek akcji.
+   Ustawienia zapamiętywane w localStorage. */
 (function () {
   'use strict';
 
   var $ = function (id) { return document.getElementById(id); };
 
+  /* ---------- ustawienia i presety ---------- */
+  var DEFAULTS = {
+    preset: 'referencja',
+    layerHeight: 0.16, walls: 4, topLayers: 4, bottomLayers: 4, brimWidth: 0,
+    infill: 20, infillPattern: 'rectilinear',
+    nozzle: 246, bed: 80,
+    speed: 70, outer: 35, inner: 55, solid: 50,
+    supportAngle: 55,
+    pressureAdvance: 0.045, scale: 100
+  };
+  var PRESETS = {
+    referencja: { label: 'Referencja', layerHeight: 0.16, walls: 4, infill: 20, infillPattern: 'rectilinear', nozzle: 246, bed: 80, speed: 70, outer: 35, inner: 55, solid: 50, topLayers: 4, bottomLayers: 4, pressureAdvance: 0.045, brimWidth: 0 },
+    standard:   { label: 'Standard',   layerHeight: 0.2,  walls: 3, infill: 15, infillPattern: 'rectilinear', nozzle: 245, bed: 80, speed: 80, outer: 40, inner: 60, solid: 55, topLayers: 3, bottomLayers: 3, pressureAdvance: 0.045, brimWidth: 0 },
+    mocny:      { label: 'Mocny',      layerHeight: 0.2,  walls: 4, infill: 30, infillPattern: 'gyroid',      nozzle: 248, bed: 80, speed: 65, outer: 40, inner: 55, solid: 50, topLayers: 4, bottomLayers: 4, pressureAdvance: 0.05,  brimWidth: 0 },
+    szybki:     { label: 'Szybki szkic', layerHeight: 0.28, walls: 2, infill: 10, infillPattern: 'rectilinear', nozzle: 243, bed: 75, speed: 100, outer: 50, inner: 80, solid: 75, topLayers: 2, bottomLayers: 2, pressureAdvance: 0.04, brimWidth: 0 },
+    dokladny:   { label: 'Dokładny',   layerHeight: 0.12, walls: 4, infill: 20, infillPattern: 'gyroid',      nozzle: 243, bed: 80, speed: 55, outer: 30, inner: 45, solid: 40, topLayers: 5, bottomLayers: 4, pressureAdvance: 0.04, brimWidth: 0 }
+  };
+  var PROFILE_KEYS = ['layerHeight', 'walls', 'infill', 'infillPattern', 'nozzle', 'bed', 'speed', 'outer', 'inner', 'solid', 'topLayers', 'bottomLayers', 'pressureAdvance', 'brimWidth'];
+
+  var S = {};
+  Object.keys(DEFAULTS).forEach(function (k) { S[k] = DEFAULTS[k]; });
+  var S_TOGGLES = { supports: true, center: true, skirt: true, zHop: true };
+  try {
+    var saved = JSON.parse(window.localStorage.getItem('neptuneSlicerPROv3') || 'null');
+    if (saved && saved.S) {
+      Object.keys(DEFAULTS).forEach(function (k) { if (saved.S[k] !== undefined) S[k] = saved.S[k]; });
+      if (saved.toggles) Object.keys(S_TOGGLES).forEach(function (k) { if (saved.toggles[k] !== undefined) S_TOGGLES[k] = !!saved.toggles[k]; });
+    }
+  } catch (e) { /* tryb prywatny itp. — działamy na domyślnych */ }
+
+  function saveSettings() {
+    try {
+      window.localStorage.setItem('neptuneSlicerPROv3', JSON.stringify({ S: S, toggles: S_TOGGLES }));
+    } catch (e) { /* ignorujemy */ }
+  }
+
   var state = {
-    model: null,          // {triangles, triangleCount, format}
+    model: null,
     bbox: null,
     baseName: 'model',
-    zipCandidates: [],    // [{name, size, kind:'stl'|'3mf', entry}]
+    zipCandidates: [],
     resultBlob: null,
     resultUrl: null,
     resultName: '',
-    resultFile: null,     // File (blob) do Web Share na iOS
-    downloadMode: 'download', // 'download' | 'share' (iOS: udostepnianie zamiast <a download>)
+    resultFile: null,
+    resultStats: null,
+    downloadMode: 'download',
+    slicing: false,
+    tab: 'model',
     view: { az: 0.75, el: 0.55 }
   };
 
@@ -24,22 +67,28 @@
     return (bytes / 1024 / 1024).toFixed(2) + ' MB';
   }
   function escapeHtml(s) {
-    return String(s).replace(/[&<>"']/g, function (c) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    return String(s).replace(/[&<>\"']/g, function (c) {
+    var m = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+    return (c in m) ? m[c] : c;
     });
   }
+  function numPL(v, digits) {
+    var s = Number(v).toFixed(digits === undefined ? 2 : digits);
+    return s.replace('.', ',');
+  }
   function showError(html) {
-    var box = $('errorBox');
+    var box = state.tab === 'export' ? $('exportError') : $('errorBox');
+    if (!box) box = $('errorBox');
     box.innerHTML = html;
     box.classList.remove('hidden');
   }
-  function hideError() { $('errorBox').classList.add('hidden'); }
-
+  function hideErrors() {
+    ['errorBox', 'exportError'].forEach(function (id) { var b = $(id); if (b) b.classList.add('hidden'); });
+  }
   function sanitizeBaseName(name) {
     var base = name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9 _-]+/g, '_').trim();
     return base || 'model';
   }
-
   function detectLabel(type) {
     switch (type) {
       case 'stl-binary': return '<span class="tag tag-st">STL (binarny)</span>';
@@ -48,40 +97,110 @@
       default: return '<span class="tag tag-unk">nieznany typ — spróbuję jako STL</span>';
     }
   }
-
   function currentScale() {
-    var v = parseFloat($('scale').value);
+    var v = parseFloat(S.scale);
     if (!isFinite(v) || v <= 0) return 1;
     return Math.min(3, Math.max(0.05, v / 100));
   }
+  function presetLabel() {
+    return PRESETS[S.preset] ? PRESETS[S.preset].label : 'Własny';
+  }
+  function patternLabel() { return S.infillPattern === 'gyroid' ? 'gyroid' : 'linie 45°'; }
 
-  /* ---------- informacja o modelu ---------- */
-  function updateModelInfo() {
-    if (!state.model) return;
-    var b = state.bbox;
-    var s = currentScale();
-    var x = b.sizeX * s, y = b.sizeY * s, z = b.sizeZ * s;
-    var volCm3 = NeptuneSlicer.meshVolume(state.model.triangles) * Math.pow(s, 3) / 1000;
-    var gramsSolid = volCm3 * 1.27;
-    $('modelInfo').innerHTML =
-      '📐 Wymiary: <b>' + x.toFixed(1) + ' × ' + y.toFixed(1) + ' × ' + z.toFixed(1) + ' mm</b><br>' +
-      'Trójkąty: <b>' + state.model.triangleCount.toLocaleString('pl-PL') + '</b> • Format: <b>' +
-      escapeHtml((state.model.format || '').toUpperCase()) + '</b><br>' +
-      'Objętość bryły: <b>' + volCm3.toFixed(1) + ' cm³</b> (100% lite = ok. ' + gramsSolid.toFixed(0) + ' g PETG)';
+  /* ---------- zakładki ---------- */
+  function switchTab(name) {
+    state.tab = name;
+    ['model', 'settings', 'export'].forEach(function (t) {
+      var view = $('view-' + t);
+      if (view) view.classList.toggle('hidden', t !== name);
+    });
+    document.querySelectorAll('.tabBtn').forEach(function (btn) {
+      var on = btn.getAttribute('data-tab') === name;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (name === 'model' && state.model) requestAnimationFrame(drawPreview);
+    refreshCTA();
+    refreshSummaries();
+  }
+  document.querySelectorAll('.tabBtn').forEach(function (btn) {
+    btn.addEventListener('click', function () { switchTab(btn.getAttribute('data-tab')); });
+  });
 
-    var warn = $('modelWarn');
-    if (x > 320 || y > 320 || z > 385) {
-      warn.innerHTML = '⚠️ <b>Za duży na stół!</b> Model ma ' + x.toFixed(1) + ' × ' + y.toFixed(1) +
-        ' × ' + z.toFixed(1) + ' mm, a Neptune 4 Plus ma stół 320×320 mm i wysokość 385 mm. ' +
-        'Zmniejsz skalę (pole „Skala modelu”) — np. do ' +
-        Math.floor(Math.min(320 / b.sizeX, 320 / b.sizeY, 385 / b.sizeZ) * 100) + '%.';
-      warn.classList.remove('hidden');
+  /* ---------- pasek akcji (dolny CTA) ---------- */
+  function refreshCTA() {
+    var btn = $('ctaBtn'), title = $('ctaTitle'), sub = $('ctaSub');
+    if (!btn || !title) return;
+    btn.disabled = false;
+    if (state.tab === 'model') {
+      if (!state.model) {
+        title.textContent = 'Neptune 4 Plus · PETG';
+        sub.textContent = 'Wgraj model, żeby zacząć';
+        btn.textContent = 'Wybierz model';
+      } else {
+        var b = state.bbox, s = currentScale();
+        title.textContent = state.baseName;
+        sub.textContent = numPL(b.sizeX * s, 0) + ' × ' + numPL(b.sizeY * s, 0) + ' × ' + numPL(b.sizeZ * s, 0) + ' mm · ' + presetLabel();
+        btn.textContent = 'Dalej: Ustawienia';
+      }
+    } else if (state.tab === 'settings') {
+      title.textContent = presetLabel() + ' · ' + numPL(S.layerHeight) + ' mm · ' + S.walls + ' ścianki';
+      sub.textContent = S.nozzle + '°C dysza · ' + S.bed + '°C stół · zewn. ' + S.outer + ' mm/s';
+      btn.textContent = 'Dalej: Eksport';
     } else {
-      warn.classList.add('hidden');
+      if (state.slicing) {
+        title.textContent = 'Cięcie w toku…';
+        sub.textContent = $('progressText') ? $('progressText').textContent : '';
+        btn.textContent = 'Tnię model…';
+        btn.disabled = true;
+      } else if (!state.model) {
+        title.textContent = 'Brak modelu';
+        sub.textContent = 'Najpierw wgraj STL / ZIP';
+        btn.textContent = 'Wróć do modelu';
+      } else if (state.resultBlob && state.resultStats) {
+        title.textContent = 'G-code gotowy · ' + NeptuneSlicer.formatTime(state.resultStats.printTimeSec);
+        sub.textContent = state.resultStats.layers + ' warstw · ' + state.resultStats.filamentGrams.toFixed(1) + ' g PETG';
+        btn.textContent = state.downloadMode === 'share' ? 'Zapisz .gcode' : 'Pobierz .gcode';
+      } else {
+        title.textContent = numPL(S.layerHeight) + ' mm · ' + S.nozzle + '°C · ' + S.walls + ' ścianki';
+        sub.textContent = state.baseName + ' — gotowe do cięcia';
+        btn.textContent = 'Tnij model';
+      }
+    }
+    syncSliceButton();
+  }
+
+  function syncSliceButton() {
+    var b = $('btnSlice');
+    if (!b) return;
+    if (state.slicing) {
+      b.disabled = true; b.innerHTML = '⏳&nbsp; Tnij model…';
+    } else if (!state.model) {
+      b.disabled = true; b.innerHTML = '✂&nbsp; Tnij model';
+    } else {
+      b.disabled = false; b.innerHTML = '✂&nbsp; Tnij model';
+    }
+    var chip = $('sliceStateChip');
+    if (chip) {
+      chip.textContent = state.slicing ? 'cięcie…' : (state.resultBlob ? 'gotowe ✓' : (state.model ? 'gotowy' : 'oczekuje'));
     }
   }
 
-  /* ---------- podgląd 3D (canvas 2D, obracanie palcem) ---------- */
+  $('ctaBtn').addEventListener('click', function () {
+    if (state.tab === 'model') {
+      if (!state.model) $('fileAny').click();
+      else switchTab('settings');
+    } else if (state.tab === 'settings') {
+      switchTab('export');
+    } else {
+      if (!state.model) switchTab('model');
+      else if (state.resultBlob) doDownload();
+      else doSlice();
+    }
+  });
+
+  /* ---------- podgląd 3D (cieniowana siatka, obracanie palcem) ---------- */
   var canvas = $('previewCanvas');
   var ctx = canvas.getContext('2d');
 
@@ -90,14 +209,14 @@
     var tris = state.model.triangles;
     var b = state.bbox;
     var dpr = Math.min(2, window.devicePixelRatio || 1);
-    var W = canvas.clientWidth || 320, H = 240;
-    canvas.width = W * dpr; canvas.height = H * dpr;
+    var W = canvas.clientWidth || 320, H = canvas.clientHeight || 300;
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
 
     var cx = (b.minX + b.maxX) / 2, cy = (b.minY + b.maxY) / 2, cz = (b.minZ + b.maxZ) / 2;
     var diag = Math.sqrt(b.sizeX * b.sizeX + b.sizeY * b.sizeY + b.sizeZ * b.sizeZ) || 1;
-    var scale = Math.min(W, H) * 0.92 / diag;
+    var scale = Math.min(W, H) * 0.94 / diag;
     var az = state.view.az, el = state.view.el;
     var cosAz = Math.cos(az), sinAz = Math.sin(az);
     var cosEl = Math.cos(el), sinEl = Math.sin(el);
@@ -111,89 +230,183 @@
       return [W / 2 + rx * scale, H / 2 - rz2 * scale, ry2];
     }
 
-    // ramka "stołu" pod modelem (podgląd: tylko obramowanie wokół modelu,
-    // pełne 320x320 sprawiłoby, że model byłby niewidoczny)
-    var half = Math.max(b.sizeX, b.sizeY) * 0.78 + 4;
+    // rama stołu + rzadka siatka
+    var half = Math.max(b.sizeX, b.sizeY) * 0.62 + 4;
     var bedZ = b.minZ;
-    var corners = [
-      proj(cx - half, cy - half, bedZ), proj(cx + half, cy - half, bedZ),
-      proj(cx + half, cy + half, bedZ), proj(cx - half, cy + half, bedZ)
-    ];
-    ctx.strokeStyle = 'rgba(255,122,26,0.55)';
+    var c000 = proj(cx - half, cy - half, bedZ), c100 = proj(cx + half, cy - half, bedZ);
+    var c110 = proj(cx + half, cy + half, bedZ), c010 = proj(cx - half, cy + half, bedZ);
+    ctx.strokeStyle = 'rgba(255,122,26,0.5)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(corners[0][0], corners[0][1]);
-    for (var c = 1; c < 4; c++) ctx.lineTo(corners[c][0], corners[c][1]);
-    ctx.closePath();
-    ctx.stroke();
-
-    // siatka modelu (próbkowanie dla wydajności na telefonie)
-    var nTri = state.model.triangleCount;
-    var stride = Math.max(1, Math.ceil(nTri / 5000));
-    ctx.strokeStyle = 'rgba(190,210,255,0.28)';
+    ctx.moveTo(c000[0], c000[1]); ctx.lineTo(c100[0], c100[1]); ctx.lineTo(c110[0], c110[1]); ctx.lineTo(c010[0], c010[1]);
+    ctx.closePath(); ctx.stroke();
+    ctx.strokeStyle = 'rgba(147,160,184,0.14)';
     ctx.lineWidth = 1;
-    ctx.beginPath();
+    for (var g = 1; g < 4; g++) {
+      var f0 = g / 4;
+      var pA = proj(cx - half + 2 * half * f0, cy - half, bedZ), pB = proj(cx - half + 2 * half * f0, cy + half, bedZ);
+      var pC = proj(cx - half, cy - half + 2 * half * f0, bedZ), pD = proj(cx + half, cy - half + 2 * half * f0, bedZ);
+      ctx.beginPath(); ctx.moveTo(pA[0], pA[1]); ctx.lineTo(pB[0], pB[1]); ctx.moveTo(pC[0], pC[1]); ctx.lineTo(pD[0], pD[1]); ctx.stroke();
+    }
+
+    // cieniowane trójkąty (próbkowanie dla wydajności na telefonie)
+    var nTri = state.model.triangleCount;
+    var stride = Math.max(1, Math.ceil(nTri / 16000));
+    var faces = [];
+    var lx = -0.45, ly = -0.65, lz = 0.85;
+    var ll = Math.sqrt(lx * lx + ly * ly + lz * lz); lx /= ll; ly /= ll; lz /= ll;
     for (var i = 0; i < nTri; i += stride) {
       var o = i * 9;
-      var p0 = proj(tris[o], tris[o + 1], tris[o + 2]);
-      var p1 = proj(tris[o + 3], tris[o + 4], tris[o + 5]);
-      var p2 = proj(tris[o + 6], tris[o + 7], tris[o + 8]);
-      ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]);
-      ctx.moveTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]);
-      ctx.moveTo(p2[0], p2[1]); ctx.lineTo(p0[0], p0[1]);
+      var x0 = tris[o], y0 = tris[o + 1], z0 = tris[o + 2];
+      var x1 = tris[o + 3], y1 = tris[o + 4], z1 = tris[o + 5];
+      var x2 = tris[o + 6], y2 = tris[o + 7], z2 = tris[o + 8];
+      var ux = x1 - x0, uy = y1 - y0, uz = z1 - z0;
+      var vx = x2 - x0, vy = y2 - y0, vz = z2 - z0;
+      var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      var nl = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+      var diff = Math.abs((nx / nl) * lx + (ny / nl) * ly + (nz / nl) * lz);
+      var p0 = proj(x0, y0, z0), p1 = proj(x1, y1, z1), p2 = proj(x2, y2, z2);
+      faces.push({ p: [p0, p1, p2], d: (p0[2] + p1[2] + p2[2]) / 3, i: diff });
     }
-    ctx.stroke();
+    faces.sort(function (a, b2) { return b2.d - a.d; }); // od najdalszych
+    var edge = stride === 1 && faces.length <= 7000;
+    for (var j = 0; j < faces.length; j++) {
+      var fc = faces[j];
+      var t = 0.22 + 0.78 * fc.i;
+      var r = Math.round(58 + (196 - 58) * t), gg = Math.round(72 + (210 - 72) * t), bb = Math.round(96 + (232 - 96) * t);
+      ctx.fillStyle = 'rgb(' + r + ',' + gg + ',' + bb + ')';
+      ctx.beginPath();
+      ctx.moveTo(fc.p[0][0], fc.p[0][1]); ctx.lineTo(fc.p[1][0], fc.p[1][1]); ctx.lineTo(fc.p[2][0], fc.p[2][1]);
+      ctx.closePath(); ctx.fill();
+      if (edge) {
+        ctx.strokeStyle = 'rgba(10,14,22,0.16)';
+        ctx.lineWidth = 0.6;
+        ctx.stroke();
+      }
+    }
   }
 
   var dragging = false, lastX = 0, lastY = 0;
   canvas.addEventListener('pointerdown', function (e) {
     dragging = true; lastX = e.clientX; lastY = e.clientY;
-    canvas.setPointerCapture(e.pointerId);
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
   });
   canvas.addEventListener('pointermove', function (e) {
     if (!dragging) return;
     state.view.az += (e.clientX - lastX) * 0.01;
-    state.view.el = Math.max(-1.3, Math.min(1.3, state.view.el + (e.clientY - lastY) * 0.01));
+    state.view.el = Math.max(-1.35, Math.min(1.35, state.view.el + (e.clientY - lastY) * 0.01));
     lastX = e.clientX; lastY = e.clientY;
+    document.querySelectorAll('.viewBtn').forEach(function (x) { x.classList.remove('is-active'); });
     drawPreview();
   });
   ['pointerup', 'pointercancel'].forEach(function (ev) {
     canvas.addEventListener(ev, function () { dragging = false; });
   });
-  window.addEventListener('resize', function () { if (state.model) drawPreview(); });
+  window.addEventListener('resize', function () { if (state.model && state.tab === 'model') drawPreview(); });
 
-  /* ---------- ustawianie modelu ---------- */
+  document.querySelectorAll('.viewBtn').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var v = btn.getAttribute('data-viewpreset');
+      if (v === 'iso') { state.view.az = 0.75; state.view.el = 0.55; }
+      else if (v === 'front') { state.view.az = 0; state.view.el = 0.12; }
+      else if (v === 'top') { state.view.az = 0.75; state.view.el = 1.32; }
+      else if (v === 'side') { state.view.az = Math.PI / 2; state.view.el = 0.12; }
+      document.querySelectorAll('.viewBtn').forEach(function (x) { x.classList.toggle('is-active', x === btn); });
+      drawPreview();
+    });
+  });
+
+  /* ---------- informacja o modelu ---------- */
+  function modelDimsScaled() {
+    var b = state.bbox, s = currentScale();
+    return { x: b.sizeX * s, y: b.sizeY * s, z: b.sizeZ * s };
+  }
+  function fitsBed(d) { return d.x <= 320 && d.y <= 320 && d.z <= 385; }
+
+  function updateModelInfo() {
+    if (!state.model) return;
+    var d = modelDimsScaled();
+    var volCm3 = NeptuneSlicer.meshVolume(state.model.triangles) * Math.pow(currentScale(), 3) / 1000;
+    $('statDims').textContent = numPL(d.x, 1) + ' × ' + numPL(d.y, 1) + ' × ' + numPL(d.z, 1);
+    $('statTris').textContent = state.model.triangleCount.toLocaleString('pl-PL');
+    $('statVol').textContent = numPL(volCm3, 1) + ' cm³';
+    $('statMassSolid').textContent = '≈ ' + Math.round(volCm3 * 1.27) + ' g';
+    $('statFormat').textContent = (state.model.format || '').toUpperCase();
+
+    var warn = $('modelWarn');
+    if (!fitsBed(d)) {
+      var b = state.bbox;
+      warn.innerHTML = '⚠️ <b>Za duży na stół!</b> Model ma ' + numPL(d.x, 1) + ' × ' + numPL(d.y, 1) + ' × ' + numPL(d.z, 1) +
+        ' mm, a Neptune 4 Plus ma stół 320×320 mm i wysokość 385 mm. Zmniejsz skalę w Ustawieniach — np. do ' +
+        Math.floor(Math.min(320 / b.sizeX, 320 / b.sizeY, 385 / b.sizeZ) * 100) + '%.';
+      warn.classList.remove('hidden');
+    } else {
+      warn.classList.add('hidden');
+    }
+    refreshCTA();
+    refreshSummaries();
+  }
+
+  /* ---------- ustawianie / czyszczenie modelu ---------- */
   function setupModel(parsed, displayName) {
     state.model = parsed;
     state.bbox = NeptuneSlicer.computeBBox(parsed.triangles);
     state.baseName = sanitizeBaseName(displayName || 'model');
     canvas.classList.remove('hidden');
+    $('previewEmpty').classList.add('hidden');
+    $('viewBtns').classList.remove('hidden');
     $('previewHint').classList.remove('hidden');
-    $('modelInfoBox').classList.remove('hidden');
+    $('modelStatsCard').classList.remove('hidden');
+    $('previewChip').textContent = parsed.triangleCount.toLocaleString('pl-PL') + ' trójkątów';
     updateModelInfo();
-    // podgląd po chwili — canvas musi mieć już layout (clientWidth)
     requestAnimationFrame(drawPreview);
-    $('btnSlice').disabled = false;
+    syncSliceButton();
+  }
+
+  function clearModelUI() {
+    state.model = null;
+    state.bbox = null;
+    state.zipCandidates = [];
+    canvas.classList.add('hidden');
+    $('previewEmpty').classList.remove('hidden');
+    $('viewBtns').classList.add('hidden');
+    $('previewHint').classList.add('hidden');
+    $('modelStatsCard').classList.add('hidden');
+    $('modelWarn').classList.add('hidden');
+    $('fileCard').classList.add('hidden');
+    $('previewChip').textContent = 'brak modelu';
   }
 
   function resetResult() {
+    var had = !!state.resultBlob;
     $('resultCard').classList.add('hidden');
     $('statSupports').classList.add('hidden');
     $('progressWrap').classList.add('hidden');
+    $('progressFill').style.width = '0%';
     if (state.resultUrl) { URL.revokeObjectURL(state.resultUrl); state.resultUrl = null; }
     state.resultBlob = null;
     state.resultFile = null;
+    state.resultStats = null;
     state.downloadMode = 'download';
-    var dlBtnReset = $('btnDownload');
-    if (dlBtnReset) dlBtnReset.innerHTML = '⬇️&nbsp; Pobierz plik .gcode';
+    var dl = $('btnDownload');
+    if (dl) dl.innerHTML = 'Pobierz plik .gcode';
+    if (had && !state.slicing) refreshCTA();
   }
 
-  /* Pobieranie pliku wynikowego.
-     UWAGA iOS: Safari nie obsluguje rzetelnie <a download> z blobem
-     (przy text/plain otwiera podglad zamiast pobrac), dlatego:
-     - na iOS glowny przycisk wywoluje Web Share z plikiem („Zapisz w Plikach”),
-     - na innych platformach programowy klik w <a> ze swiezym blob URL,
-     - zawsze dostepny jest przycisk podgladu jako droga ratunkowa. */
+  function settingsChanged(markCustomToo) {
+    if (markCustomToo && S.preset !== 'custom') {
+      S.preset = 'custom';
+      document.querySelectorAll('.profileCard').forEach(function (c) { c.classList.remove('is-active'); });
+      $('presetState').textContent = 'Własny';
+      $('exportProfileChip').textContent = 'Własny';
+    }
+    saveSettings();
+    if (state.resultBlob && !state.slicing) resetResult();
+    refreshSummaries();
+    refreshCTA();
+  }
+
+  /* ---------- pobieranie ---------- */
   function triggerBrowserDownload() {
     if (!state.resultBlob) return;
     var url = URL.createObjectURL(state.resultBlob);
@@ -207,50 +420,50 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
   }
 
-  $('btnDownload').addEventListener('click', function () {
+  function doDownload() {
     if (!state.resultBlob) return;
     if (state.downloadMode === 'share' && state.resultFile && navigator.share) {
-      var sharePromise;
+      var p;
       try {
-        sharePromise = navigator.share({
-          files: [state.resultFile],
-          title: state.resultName || 'model.gcode'
-        });
+        p = navigator.share({ files: [state.resultFile], title: state.resultName || 'model.gcode' });
       } catch (err) {
         triggerBrowserDownload();
         return;
       }
-      if (sharePromise && sharePromise.catch) {
-        sharePromise.catch(function (err) {
-          if (!err || err.name !== 'AbortError') triggerBrowserDownload();
-        });
-      }
+      if (p && p.catch) p.catch(function (err) {
+        if (!err || err.name !== 'AbortError') triggerBrowserDownload();
+      });
       return;
     }
     triggerBrowserDownload();
-  });
+  }
 
+  $('btnDownload').addEventListener('click', doDownload);
   $('btnOpenGcode').addEventListener('click', function () {
     if (!state.resultBlob) return;
     if (!state.resultUrl) state.resultUrl = URL.createObjectURL(state.resultBlob);
     var w = window.open(state.resultUrl, '_blank');
     if (!w) window.location.href = state.resultUrl;
   });
+  $('btnNewModel').addEventListener('click', function () {
+    resetResult();
+    clearModelUI();
+    hideErrors();
+    state.baseName = 'model';
+    switchTab('model');
+  });
 
-  /* ---------- wczytywanie plików (dowolne rozszerzenie) ---------- */
+  /* ---------- wczytywanie plików ---------- */
   async function handleFile(file) {
-    hideError();
+    hideErrors();
     resetResult();
     $('fileCard').classList.remove('hidden');
     $('zipSelectWrap').classList.add('hidden');
     $('fileName').textContent = file.name || '(plik bez nazwy)';
     $('fileMeta').innerHTML = 'Rozmiar: ' + formatBytes(file.size) + ' • analizuję zawartość…';
-    $('modelInfoBox').classList.add('hidden');
-    $('modelWarn').classList.add('hidden');
-    canvas.classList.add('hidden');
-    $('previewHint').classList.add('hidden');
-    state.model = null;
-    $('btnSlice').disabled = true;
+    clearModelUI();
+    $('fileCard').classList.remove('hidden');
+    $('fileName').textContent = file.name || '(plik bez nazwy)';
 
     try {
       var buf = await file.arrayBuffer();
@@ -261,15 +474,15 @@
         await handleZip(buf, file);
         return;
       }
-      // STL albo plik o dziwnym rozszerzeniu — parsujemy po zawartości
       var parsed = NeptuneSlicer.parseSTL(buf);
       setupModel(parsed, file.name);
     } catch (err) {
       console.error(err);
       showError('<b>Nie udało się wczytać pliku.</b><br>' + escapeHtml(err.message || String(err)) +
-        '<br><br>Sprawdź: czy to na pewno model STL albo ZIP z modelem w środku? ' +
-        'Jeśli plik jest duży z Thingiverse/Printables, wypakuj go najpierw (ZIP też powinien zadziałać automatycznie).');
+        '<br><br>Sprawdź: czy to na pewno model STL / 3MF albo ZIP z modelem w środku?');
     }
+    refreshCTA();
+    refreshSummaries();
   }
 
   async function handleZip(buf, file) {
@@ -293,7 +506,6 @@
       else others.push({ name: entry.name, kind: 'other', entry: entry });
     }
 
-    // brak .stl po nazwie? sprawdź zawartość pozostałych plików (dowolne rozszerzenie!)
     if (!candidates.length) {
       for (var j = 0; j < others.length && j < 60; j++) {
         try {
@@ -302,7 +514,7 @@
           if (t === 'stl-binary' || t === 'stl-ascii') {
             candidates.push({ name: others[j].name, kind: 'stl', entry: others[j].entry });
           }
-        } catch (e) { /* pomijamy pliki, ktorych nie da sie odczytac */ }
+        } catch (e) { /* pomijamy pliki, których nie da się odczytać */ }
       }
     }
     candidates = candidates.concat(others.filter(function (o) { return o.kind === '3mf'; }));
@@ -313,7 +525,6 @@
         (entries.length > 10 ? '…' : '') + '.');
     }
 
-    // rozmiar kazdego kandydata (JSZip trzyma _data.uncompressedSize)
     for (var k = 0; k < candidates.length; k++) {
       var d = candidates[k].entry._data;
       candidates[k].size = d && d.uncompressedSize ? d.uncompressedSize : 0;
@@ -333,7 +544,7 @@
     if (candidates.length > 1) {
       $('zipSelectWrap').classList.remove('hidden');
       $('fileMeta').innerHTML = 'Rozmiar: ' + formatBytes(file.size) + ' • Wykryto: ' + detectLabel('zip') +
-        '<br>Największy model zostanie pocięty jako pierwszy — możesz wybrać inny z listy powyżej.';
+        '<br>Największy model zostanie pocięty jako pierwszy — możesz wybrać inny z listy.';
     } else {
       $('fileMeta').innerHTML = 'Rozmiar: ' + formatBytes(file.size) + ' • Wykryto: ' + detectLabel('zip') +
         '<br>W środku: <b>' + escapeHtml(candidates[0].name) + '</b>';
@@ -344,7 +555,7 @@
   async function loadZipCandidate(index) {
     var cand = state.zipCandidates[index];
     if (!cand) return;
-    hideError();
+    hideErrors();
     try {
       var buf = await cand.entry.async('arraybuffer');
       var parsed;
@@ -365,20 +576,18 @@
     loadZipCandidate(parseInt(this.value, 10) || 0);
   });
 
-  /* ---------- wybór plików: główny przycisk BEZ accept (iOS!) ---------- */
-  $('btnPickAny').addEventListener('click', function () { $('fileAny').click(); });
-  $('btnPickZip').addEventListener('click', function () { $('fileZip').click(); });
-
-  $('fileAny').addEventListener('change', function () {
-    if (this.files && this.files.length) handleFile(this.files[0]);
-    this.value = '';
+  /* ---------- wybór plików: główny input BEZ accept (iOS!) ---------- */
+  function pickAny() { $('fileAny').click(); }
+  document.querySelectorAll('.js-pick-any').forEach(function (el) {
+    el.addEventListener('click', function (e) { e.stopPropagation(); pickAny(); });
   });
-  $('fileZip').addEventListener('change', function () {
-    if (this.files && this.files.length) handleFile(this.files[0]);
-    this.value = '';
-  });
+  $('btnPickZip').addEventListener('click', function (e) { e.stopPropagation(); $('fileZip').click(); });
 
   var dz = $('dropZone');
+  dz.addEventListener('click', pickAny);
+  dz.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickAny(); }
+  });
   ['dragenter', 'dragover'].forEach(function (ev) {
     dz.addEventListener(ev, function (e) { e.preventDefault(); dz.classList.add('drag'); });
   });
@@ -390,16 +599,26 @@
     if (files && files.length) handleFile(files[0]);
   });
 
-  /* ---------- model testowy (kostka z otworem) — bez pliku ---------- */
-  $('btnDemo').addEventListener('click', function () {
+  $('fileAny').addEventListener('change', function () {
+    if (this.files && this.files.length) handleFile(this.files[0]);
+    this.value = '';
+  });
+  $('fileZip').addEventListener('change', function () {
+    if (this.files && this.files.length) handleFile(this.files[0]);
+    this.value = '';
+  });
+
+  /* ---------- model testowy ---------- */
+  $('btnDemo').addEventListener('click', function (e) {
+    e.stopPropagation();
     function box(x0, y0, z0, x1, y1, z1) {
-      var c = [[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]];
-      var f = [[0,2,1],[0,3,2],[4,5,6],[4,6,7],[0,1,5],[0,5,4],[1,2,6],[1,6,5],[2,3,7],[2,7,6],[3,0,4],[3,4,7]];
+      var c = [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]];
+      var f = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
       var t = [];
       f.forEach(function (fc) { fc.forEach(function (ix) { t.push(c[ix][0], c[ix][1], c[ix][2]); }); });
       return t;
     }
-    hideError();
+    hideErrors();
     resetResult();
     $('fileCard').classList.remove('hidden');
     $('zipSelectWrap').classList.add('hidden');
@@ -409,112 +628,259 @@
       'kostka-testowa.stl');
   });
 
-  /* ---------- presety i slidery ---------- */
-  var PRESETS = {
-    standard: { layerHeight: '0.2', walls: '3', infill: 15, infillPattern: 'gyroid', nozzle: 245, bed: 80, speed: 80, outer: 45, inner: 65, solid: 60, top: '3', bottom: '3', ka: 0.045, brim: '0' },
-    mocny:    { layerHeight: '0.2', walls: '4', infill: 30, infillPattern: 'gyroid', nozzle: 247, bed: 80, speed: 65, outer: 40, inner: 55, solid: 50, top: '4', bottom: '4', ka: 0.05, brim: '0' },
-    szybki:   { layerHeight: '0.28', walls: '2', infill: 10, infillPattern: 'rectilinear', nozzle: 243, bed: 75, speed: 100, outer: 50, inner: 80, solid: 75, top: '2', bottom: '2', ka: 0.04, brim: '0' },
-    dokladny: { layerHeight: '0.12', walls: '3', infill: 20, infillPattern: 'gyroid', nozzle: 242, bed: 80, speed: 60, outer: 35, inner: 50, solid: 45, top: '4', bottom: '4', ka: 0.04, brim: '0' }
-  };
+  /* ---------- kontrolki ustawień ---------- */
+  var SLIDERS = [
+    { id: 'infill', key: 'infill', label: 'infillVal', fmt: function (v) { return v + '%'; } },
+    { id: 'nozzle', key: 'nozzle', label: 'nozzleVal', fmt: function (v) { return v + '°C'; } },
+    { id: 'bed', key: 'bed', label: 'bedVal', fmt: function (v) { return v + '°C'; } },
+    { id: 'speed', key: 'speed', label: 'speedVal', fmt: function (v) { return v + ' mm/s'; } },
+    { id: 'spOuter', key: 'outer', label: 'spOuterVal', fmt: function (v) { return v + ' mm/s'; } },
+    { id: 'spInner', key: 'inner', label: 'spInnerVal', fmt: function (v) { return v + ' mm/s'; } },
+    { id: 'spSolid', key: 'solid', label: 'spSolidVal', fmt: function (v) { return v + ' mm/s'; } }
+  ];
 
-  function refreshSliderLabels() {
-    $('infillVal').textContent = $('infill').value + '%';
-    $('nozzleVal').textContent = $('nozzle').value + '°C';
-    $('bedVal').textContent = $('bed').value + '°C';
-    $('speedVal').textContent = $('speed').value + ' mm/s';
-    if ($('spOuterVal')) $('spOuterVal').textContent = $('spOuter').value + ' mm/s';
-    if ($('spInnerVal')) $('spInnerVal').textContent = $('spInner').value + ' mm/s';
-    if ($('spSolidVal')) $('spSolidVal').textContent = $('spSolid').value + ' mm/s';
+  function paintRange(el) {
+    var min = parseFloat(el.min), max = parseFloat(el.max), v = parseFloat(el.value);
+    var pct = max > min ? ((v - min) / (max - min) * 100) : 50;
+    el.style.setProperty('--fill', pct + '%');
   }
+
+  function segValueEquals(setting, raw) {
+    var cur = S[setting];
+    if (typeof cur === 'number') return Math.abs(parseFloat(raw) - cur) < 1e-9;
+    return String(raw) === String(cur);
+  }
+
+  function refreshSegs() {
+    document.querySelectorAll('.seg').forEach(function (group) {
+      var setting = group.getAttribute('data-setting');
+      group.querySelectorAll('button').forEach(function (btn) {
+        btn.classList.toggle('is-active', segValueEquals(setting, btn.getAttribute('data-val')));
+      });
+      if (setting === 'supportAngle') {
+        group.classList.toggle('is-disabled', !S_TOGGLES.supports);
+      }
+    });
+  }
+
+  function syncControls() {
+    SLIDERS.forEach(function (cfg) {
+      var el = $(cfg.id);
+      el.value = S[cfg.key];
+      $(cfg.label).textContent = cfg.fmt(S[cfg.key]);
+      paintRange(el);
+    });
+    $('scale').value = S.scale;
+    $('pAdvance').value = S.pressureAdvance;
+    $('supportChk').checked = S_TOGGLES.supports;
+    $('centerChk').checked = S_TOGGLES.center;
+    $('skirtChk').checked = S_TOGGLES.skirt;
+    $('zhopChk').checked = S_TOGGLES.zHop;
+    refreshSegs();
+    document.querySelectorAll('.profileCard').forEach(function (c) {
+      c.classList.toggle('is-active', c.getAttribute('data-preset') === S.preset);
+    });
+    $('presetState').textContent = presetLabel();
+    $('exportProfileChip').textContent = presetLabel();
+  }
+
   function applyPreset(name) {
     var p = PRESETS[name];
     if (!p) return;
-    $('layerHeight').value = p.layerHeight;
-    $('walls').value = String(p.walls);
-    $('infill').value = p.infill;
-    if (p.infillPattern) $('infillPattern').value = p.infillPattern;
-    $('nozzle').value = p.nozzle;
-    $('bed').value = p.bed;
-    $('speed').value = p.speed;
-    if ($('spOuter')) { $('spOuter').value = p.outer; $('spInner').value = p.inner; $('spSolid').value = p.solid; }
-    if ($('topLayers')) { $('topLayers').value = p.top; $('bottomLayers').value = p.bottom; }
-    if ($('pAdvance')) { $('pAdvance').value = p.ka; $('brimWidth').value = p.brim; }
-    refreshSliderLabels();
+    S.preset = name;
+    PROFILE_KEYS.forEach(function (k) { S[k] = p[k]; });
+    syncControls();
+    settingsChanged(false);
   }
-  $('preset').addEventListener('change', function () { applyPreset(this.value); });
-  ['infill', 'nozzle', 'bed', 'speed', 'spOuter', 'spInner', 'spSolid', 'pAdvance'].forEach(function (id) {
-    $(id).addEventListener('input', function () {
-      refreshSliderLabels();
-      $('preset').value = 'custom';
+
+  document.querySelectorAll('.profileCard').forEach(function (card) {
+    card.addEventListener('click', function () { applyPreset(card.getAttribute('data-preset')); });
+  });
+
+  document.querySelectorAll('.seg').forEach(function (group) {
+    var setting = group.getAttribute('data-setting');
+    group.querySelectorAll('button').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var raw = btn.getAttribute('data-val');
+        S[setting] = (typeof S[setting] === 'number') ? parseFloat(raw) : raw;
+        refreshSegs();
+        var isProfileKey = PROFILE_KEYS.indexOf(setting) >= 0;
+        settingsChanged(isProfileKey);
+        if (setting === 'supportAngle') { /* podpory nie są częścią profilu */ }
+      });
     });
   });
-  ['layerHeight', 'walls', 'infillPattern', 'topLayers', 'bottomLayers', 'brimWidth'].forEach(function (id) {
-    $(id).addEventListener('change', function () { $('preset').value = 'custom'; });
+
+  SLIDERS.forEach(function (cfg) {
+    var el = $(cfg.id);
+    el.addEventListener('input', function () {
+      S[cfg.key] = parseFloat(el.value);
+      $(cfg.label).textContent = cfg.fmt(S[cfg.key]);
+      paintRange(el);
+      settingsChanged(true);
+    });
   });
-  $('scale').addEventListener('input', updateModelInfo);
-  $('supportChk').addEventListener('change', function () {
-    $('supportAngle').disabled = !this.checked;
-    $('preset').value = 'custom';
+
+  $('scale').addEventListener('input', function () {
+    var v = parseFloat(this.value);
+    S.scale = isFinite(v) ? v : 100;
+    saveSettings();
+    if (state.resultBlob && !state.slicing) resetResult();
+    updateModelInfo();
+    refreshSummaries();
   });
-  $('supportAngle').addEventListener('change', function () { $('preset').value = 'custom'; });
-  refreshSliderLabels();
+
+  $('pAdvance').addEventListener('input', function () {
+    var v = parseFloat(this.value);
+    S.pressureAdvance = isFinite(v) ? Math.max(0, v) : 0;
+    settingsChanged(true);
+  });
+
+  var TOGGLES = [
+    { id: 'supportChk', key: 'supports' },
+    { id: 'centerChk', key: 'center' },
+    { id: 'skirtChk', key: 'skirt' },
+    { id: 'zhopChk', key: 'zHop' }
+  ];
+  TOGGLES.forEach(function (cfg) {
+    $(cfg.id).addEventListener('change', function () {
+      S_TOGGLES[cfg.key] = this.checked;
+      refreshSegs();
+      saveSettings();
+      if (state.resultBlob && !state.slicing) resetResult();
+      refreshSummaries();
+      refreshCTA();
+      if (state.model) updateModelInfo();
+    });
+  });
+
+  /* ---------- podsumowanie + preflight ---------- */
+  function refreshSummaries() {
+    var chipLayer = $('chipLayer');
+    if (chipLayer) chipLayer.textContent = numPL(S.layerHeight) + ' mm · ' + S.walls + ' śc.';
+    var chipInfill = $('chipInfill');
+    if (chipInfill) chipInfill.textContent = S.infill + '% · ' + (S.infillPattern === 'gyroid' ? 'gyroid' : 'linie');
+    var chipTS = $('chipTempSpeed');
+    if (chipTS) chipTS.textContent = S.nozzle + '/' + S.bed + '°C · zewn. ' + S.outer;
+    var chipSup = $('chipSupports');
+    if (chipSup) chipSup.textContent = S_TOGGLES.supports ? ('drzewiaste ON · ' + S.supportAngle + '°') : 'wyłączone';
+
+    var rows = [
+      ['Profil', presetLabel()],
+      ['Model', state.model ? state.baseName : '— brak —'],
+      ['Warstwa / ścianki', numPL(S.layerHeight) + ' mm · ' + S.walls],
+      ['Wypełnienie', S.infill + '% · ' + patternLabel()],
+      ['Skóry góra / dół', S.topLayers + ' / ' + S.bottomLayers + ' warstw'],
+      ['Temperatury', 'dysza ' + S.nozzle + '°C · stół ' + S.bed + '°C'],
+      ['Prędkości (4 typy)', S.outer + ' / ' + S.inner + ' / ' + S.solid + ' / ' + S.speed + ' mm/s'],
+      ['Pressure advance', numPL(S.pressureAdvance, 3) + ' mm'],
+      ['Skala', S.scale + '%'],
+      ['Podpory', S_TOGGLES.supports ? ('drzewiaste od ' + S.supportAngle + '°') : 'wyłączone']
+    ];
+    var sl = $('summaryList');
+    if (sl) {
+      sl.innerHTML = rows.map(function (r) {
+        return '<div class="srow"><dt>' + escapeHtml(r[0]) + '</dt><dd>' + escapeHtml(String(r[1])) + '</dd></div>';
+      }).join('');
+    }
+
+    var items = [];
+    if (!state.model) {
+      items.push({ cls: 'warn', ico: '!', txt: '<b>Brak modelu</b> — wgraj plik w zakładce Model.' });
+    } else {
+      var d = modelDimsScaled();
+      items.push({ cls: 'ok', ico: '✓', txt: '<b>Model wczytany:</b> ' + escapeHtml(state.baseName) + ' · ' + numPL(d.x, 1) + ' × ' + numPL(d.y, 1) + ' × ' + numPL(d.z, 1) + ' mm' });
+      if (fitsBed(d)) {
+        items.push({ cls: 'ok', ico: '✓', txt: 'Mieści się na stole 320 × 320 mm (wys. maks. 385 mm).' });
+      } else {
+        items.push({ cls: 'err', ico: '×', txt: '<b>Za duży na stół</b> — zmniejsz skalę w Ustawieniach.' });
+      }
+    }
+    items.push({
+      cls: 'info', ico: 'i',
+      txt: 'Profil <b>' + escapeHtml(presetLabel()) + '</b>: ' + numPL(S.layerHeight) + ' mm · ' + S.walls + ' ścianki · ' + S.infill + '% ' + patternLabel() + '.'
+    });
+    if (S.topLayers >= 3 && S.bottomLayers >= 3) {
+      items.push({ cls: 'ok', ico: '✓', txt: 'Pełne skóry góra/dół (' + S.topLayers + '/' + S.bottomLayers + ') — płaskie powierzchnie będą solidne.' });
+    } else {
+      items.push({ cls: 'warn', ico: '!', txt: 'Cienkie skóry (' + S.topLayers + '/' + S.bottomLayers + ') — na płaskich powierzchniach może prześwitywać wypełnienie. Zalecane min. 3.' });
+    }
+    if (S.nozzle >= 240 && S.nozzle <= 252 && S.bed >= 75 && S.bed <= 85) {
+      items.push({ cls: 'ok', ico: '✓', txt: 'Temperatury PETG w bezpiecznym zakresie (' + S.nozzle + '°C / ' + S.bed + '°C).' });
+    } else {
+      items.push({ cls: 'warn', ico: '!', txt: 'Temperatury: dysza ' + S.nozzle + '°C, stół ' + S.bed + '°C — dla PETG zwykle 242–250°C / 75–85°C.' });
+    }
+    if (S.outer <= 45) {
+      items.push({ cls: 'ok', ico: '✓', txt: 'Ścianka zewnętrzna ' + S.outer + ' mm/s — gładka, błyszcząca powierzchnia jak na zdjęciu.' });
+    } else {
+      items.push({ cls: 'warn', ico: '!', txt: 'Ścianka zewnętrzna ' + S.outer + ' mm/s — powyżej 45 mm/s PETG traci połysk i robią się szczeliny. Zalecane ≤ 40 mm/s.' });
+    }
+    var pf = $('preflightList');
+    if (pf) {
+      pf.innerHTML = items.map(function (it) {
+        return '<li class="pf-' + it.cls + '"><span class="pf-ico">' + it.ico + '</span><span>' + it.txt + '</span></li>';
+      }).join('');
+    }
+  }
 
   /* ---------- cięcie ---------- */
-  $('btnSlice').addEventListener('click', async function () {
-    if (!state.model) return;
-    hideError();
+  async function doSlice() {
+    if (!state.model || state.slicing) return;
+    hideErrors();
     resetResult();
-    var btn = $('btnSlice');
-    btn.disabled = true;
-    btn.textContent = '⏳ Tnię model…';
+    state.slicing = true;
+    document.body.classList.add('is-slicing');
     $('progressWrap').classList.remove('hidden');
     $('progressFill').style.width = '2%';
     $('progressText').textContent = 'Przygotowywanie warstw…';
+    refreshCTA();
 
     try {
       var result = await NeptuneSlicer.sliceModel(state.model.triangles, {
-        layerHeight: parseFloat($('layerHeight').value),
-        walls: parseInt($('walls').value, 10),
-        infillPercent: parseInt($('infill').value, 10),
-        infillPattern: $('infillPattern').value,
-        nozzleTemp: parseInt($('nozzle').value, 10),
-        bedTemp: parseInt($('bed').value, 10),
-        printSpeed: parseInt($('speed').value, 10),
-        outerWallSpeed: parseInt($('spOuter').value, 10),
-        innerWallSpeed: parseInt($('spInner').value, 10),
-        solidSpeed: parseInt($('spSolid').value, 10),
-        topLayers: parseInt($('topLayers').value, 10),
-        bottomLayers: parseInt($('bottomLayers').value, 10),
-        pressureAdvance: parseFloat($('pAdvance').value || 0),
-        brimWidth: parseFloat($('brimWidth').value || 0),
+        layerHeight: parseFloat(S.layerHeight),
+        walls: parseInt(S.walls, 10),
+        infillPercent: parseInt(S.infill, 10),
+        infillPattern: S.infillPattern,
+        nozzleTemp: parseInt(S.nozzle, 10),
+        bedTemp: parseInt(S.bed, 10),
+        printSpeed: parseInt(S.speed, 10),
+        outerWallSpeed: parseInt(S.outer, 10),
+        innerWallSpeed: parseInt(S.inner, 10),
+        solidSpeed: parseInt(S.solid, 10),
+        topLayers: parseInt(S.topLayers, 10),
+        bottomLayers: parseInt(S.bottomLayers, 10),
+        pressureAdvance: parseFloat(S.pressureAdvance || 0),
+        brimWidth: parseFloat(S.brimWidth || 0),
         seam: 'rear',
         scale: currentScale(),
-        supports: $('supportChk').checked,
-        supportAngle: parseInt($('supportAngle').value, 10),
-        center: $('centerChk').checked,
-        skirt: $('skirtChk').checked,
-        zHop: $('zhopChk').checked ? 0.3 : 0
+        supports: S_TOGGLES.supports,
+        supportAngle: parseInt(S.supportAngle, 10),
+        center: S_TOGGLES.center,
+        skirt: S_TOGGLES.skirt,
+        zHop: S_TOGGLES.zHop ? 0.3 : 0
       }, function (done, total) {
         var pct = Math.round(done / total * 100);
         $('progressFill').style.width = Math.max(2, pct) + '%';
         $('progressText').textContent = done === 0
           ? 'Planuję podpory drzewiaste i przygotowuję warstwy…'
           : 'Warstwa ' + done + ' z ' + total + ' (' + pct + '%)…';
+        if (state.tab === 'export') {
+          $('ctaSub').textContent = $('progressText').textContent;
+        }
       });
 
       $('progressFill').style.width = '100%';
-      $('progressText').textContent = 'Gotowe! 🎉';
+      $('progressText').textContent = 'Gotowe!';
 
-      // application/octet-stream: Safari przy text/plain otwiera podglad bloba
-      // zamiast pobrac plik — octet-stream wymusza prawdziwe pobranie/zapis.
       var blob = new Blob([result.gcode], { type: 'application/octet-stream' });
       state.resultBlob = blob;
+      state.resultStats = result.stats;
       state.resultUrl = URL.createObjectURL(blob);
       state.resultName = state.baseName + '.gcode';
       state.resultFile = null;
       try {
         state.resultFile = new File([result.gcode], state.resultName, { type: 'application/octet-stream' });
-      } catch (e) { /* starsze przegladarki bez konstruktora File */ }
+      } catch (e) { /* starsze przeglądarki bez konstruktora File */ }
 
       $('statLayers').textContent = result.stats.layers.toLocaleString('pl-PL');
       $('statFilament').textContent = result.stats.filamentGrams.toFixed(1) + ' g';
@@ -523,7 +889,7 @@
 
       var supEl = $('statSupports');
       if (result.stats.supportTouchPoints > 0) {
-        supEl.innerHTML = '🌳 <b>Podpory drzewiaste:</b> ' + result.stats.supportTouchPoints +
+        supEl.innerHTML = '<b>Podpory drzewiaste:</b> ' + result.stats.supportTouchPoints +
           ' punktów styku, ' + result.stats.supportTrunks + ' pni • ok. ' +
           result.stats.supportFilamentGrams.toFixed(1) + ' g filamentu na podpory (już wliczone w zużycie powyżej).';
         supEl.classList.remove('hidden');
@@ -539,8 +905,6 @@
 
       $('resultCard').classList.remove('hidden');
 
-      // Na iOS Safari pobieranie blobow przez <a download> nie dziala niezawodnie,
-      // wiec tam glowny przycisk udostepnia plik (systemowe „Zapisz w Plikach”).
       var isIOS = /iP(hone|ad|od)/.test(navigator.userAgent || '') ||
         (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1);
       var canShareFile = false;
@@ -549,9 +913,10 @@
           navigator.canShare({ files: [state.resultFile] }));
       } catch (e) { canShareFile = false; }
       state.downloadMode = (isIOS && canShareFile) ? 'share' : 'download';
-      $('btnDownload').innerHTML = state.downloadMode === 'share'
-        ? '↗️&nbsp; Zapisz plik .gcode (udostępnij)'
-        : '⬇️&nbsp; Pobierz plik .gcode';
+      var dlBtn = $('btnDownload');
+      dlBtn.innerHTML = state.downloadMode === 'share'
+        ? 'Udostępnij / Zapisz plik .gcode'
+        : 'Pobierz plik .gcode';
 
       $('resultCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (err) {
@@ -559,8 +924,17 @@
       $('progressText').textContent = 'Błąd podczas cięcia.';
       showError('<b>Błąd cięcia.</b><br>' + escapeHtml(err.message || String(err)));
     } finally {
-      btn.disabled = false;
-      btn.innerHTML = '✂️&nbsp; Tnij model';
+      state.slicing = false;
+      document.body.classList.remove('is-slicing');
+      refreshCTA();
     }
-  });
+  }
+
+  $('btnSlice').addEventListener('click', doSlice);
+
+  /* ---------- start ---------- */
+  syncControls();
+  refreshSummaries();
+  refreshCTA();
+  switchTab('model');
 })();
