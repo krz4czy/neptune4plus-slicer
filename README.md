@@ -19,7 +19,7 @@ wysyłane na serwer. Strona jest statyczna i hostowana na **GitHub Pages**.
 - 🗜️ **ZIP i 3MF** — po wrzuceniu archiwum aplikacja sama je rozpakowuje. Gdy w ZIP-ie jest
   kilka modeli, wybierasz tryb: **Pojedynczy model** (lista jak dawniej) albo
   **Wszystkie na stole** — zaznaczasz, które modele mają trafić do wspólnego wydruku,
-  a aplikacja sama układa je na stole 320 × 320 mm (pakowanie półkowe,58 z obrotem o 90°,
+  a aplikacja sama układa je na stole 320 × 320 mm (pakowanie półkowe z obrotem o 90°,
   gdy się opłaca) i tnie wszystko jednym przebiegiem. Jeśli razem się nie mieszczą,
   ostrzega przed cięciem i blokuje start do czasu zmniejszenia skali lub odznaczenia modelu.
   Obsługuje też STL o dziwnej nazwie *wewnątrz* ZIP-a.
